@@ -8,8 +8,11 @@
 
 /* Begin PBXBuildFile section */
 		1E66D3968F847302094DEC9E /* CatppuccinKeyboardView.swift in Sources */ = {isa = PBXBuildFile; fileRef = AB9D1A35ED25E4F2ADBD78AB /* CatppuccinKeyboardView.swift */; };
+		537520A069DE2861198A4B39 /* DarwinNotify.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8D1ACFF16A3B33A3758D6114 /* DarwinNotify.swift */; };
 		676C4628E338FAA05C3007A8 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = DDF4A7FF99A6891CB1B60E40 /* Assets.xcassets */; };
+		87B56FA0626BFA521127238E /* DarwinNotify.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8D1ACFF16A3B33A3758D6114 /* DarwinNotify.swift */; };
 		8A25102F492E42731C6D974F /* WhisperiOSApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = 82B84DAB58FD30600B16C924 /* WhisperiOSApp.swift */; };
+		9451969A635622EEF1E285A3 /* BackgroundDictationSession.swift in Sources */ = {isa = PBXBuildFile; fileRef = E5CB2F077BEFB65D52D6BDB6 /* BackgroundDictationSession.swift */; };
 		A5AD1891E941D27DB70821DE /* SharedBridge.swift in Sources */ = {isa = PBXBuildFile; fileRef = AECC401458712D9347EBFA60 /* SharedBridge.swift */; };
 		ADEABFAFB30FEAD6DD61A917 /* WhisperKeyboard.appex in Embed Foundation Extensions */ = {isa = PBXBuildFile; fileRef = 9BAF26032F30B4A7059A6A2B /* WhisperKeyboard.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
 		B03D1D9B34FC1117A9ECFE71 /* KeyboardViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = 66BCD9560CE7103804B236D9 /* KeyboardViewController.swift */; };
@@ -50,12 +53,14 @@
 		31EAF476F985FD2A77BB96B2 /* ContentView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ContentView.swift; sourceTree = "<group>"; };
 		66BCD9560CE7103804B236D9 /* KeyboardViewController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KeyboardViewController.swift; sourceTree = "<group>"; };
 		82B84DAB58FD30600B16C924 /* WhisperiOSApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WhisperiOSApp.swift; sourceTree = "<group>"; };
+		8D1ACFF16A3B33A3758D6114 /* DarwinNotify.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DarwinNotify.swift; sourceTree = "<group>"; };
 		9BAF26032F30B4A7059A6A2B /* WhisperKeyboard.appex */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = "wrapper.app-extension"; path = WhisperKeyboard.appex; sourceTree = BUILT_PRODUCTS_DIR; };
 		AB9D1A35ED25E4F2ADBD78AB /* CatppuccinKeyboardView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CatppuccinKeyboardView.swift; sourceTree = "<group>"; };
 		ADB033144756470FBFEC0A92 /* WhisperKitEngine.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WhisperKitEngine.swift; sourceTree = "<group>"; };
 		AECC401458712D9347EBFA60 /* SharedBridge.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SharedBridge.swift; sourceTree = "<group>"; };
 		DB4DB3E41B40EBF26D074CFD /* WhisperiOS.app */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.application; path = WhisperiOS.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		DDF4A7FF99A6891CB1B60E40 /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
+		E5CB2F077BEFB65D52D6BDB6 /* BackgroundDictationSession.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BackgroundDictationSession.swift; sourceTree = "<group>"; };
 		F6A615149AC03D0CBD631EB3 /* CatppuccinTheme.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CatppuccinTheme.swift; sourceTree = "<group>"; };
 		F8020DF86509B3E90126A9CC /* IOSAudioRecorder.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = IOSAudioRecorder.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
@@ -76,6 +81,7 @@
 			isa = PBXGroup;
 			children = (
 				DDF4A7FF99A6891CB1B60E40 /* Assets.xcassets */,
+				E5CB2F077BEFB65D52D6BDB6 /* BackgroundDictationSession.swift */,
 				31EAF476F985FD2A77BB96B2 /* ContentView.swift */,
 				F8020DF86509B3E90126A9CC /* IOSAudioRecorder.swift */,
 				82B84DAB58FD30600B16C924 /* WhisperiOSApp.swift */,
@@ -97,6 +103,7 @@
 			isa = PBXGroup;
 			children = (
 				F6A615149AC03D0CBD631EB3 /* CatppuccinTheme.swift */,
+				8D1ACFF16A3B33A3758D6114 /* DarwinNotify.swift */,
 				AECC401458712D9347EBFA60 /* SharedBridge.swift */,
 			);
 			path = Shared;
@@ -219,8 +226,10 @@
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				9451969A635622EEF1E285A3 /* BackgroundDictationSession.swift in Sources */,
 				C46FF4EA53B77273FF042ACD /* CatppuccinTheme.swift in Sources */,
 				ECAACB392F73F1B9C4850FF2 /* ContentView.swift in Sources */,
+				87B56FA0626BFA521127238E /* DarwinNotify.swift in Sources */,
 				F28C78BE67E5BAE627DDCB5F /* IOSAudioRecorder.swift in Sources */,
 				BBA34DF29DAB5422F941463F /* SharedBridge.swift in Sources */,
 				E365446CBD4A16D1EFE3D376 /* WhisperKitEngine.swift in Sources */,
@@ -234,6 +243,7 @@
 			files = (
 				1E66D3968F847302094DEC9E /* CatppuccinKeyboardView.swift in Sources */,
 				E50A980720BD9A21F0C54FA1 /* CatppuccinTheme.swift in Sources */,
+				537520A069DE2861198A4B39 /* DarwinNotify.swift in Sources */,
 				B03D1D9B34FC1117A9ECFE71 /* KeyboardViewController.swift in Sources */,
 				A5AD1891E941D27DB70821DE /* SharedBridge.swift in Sources */,
 			);

@@ -4,8 +4,8 @@ On-device OpenAI Whisper for iPhone powered by [WhisperKit](https://github.com/a
 
 ## What's Inside
 
-- **`WhisperiOS`** — Main iOS app running OpenAI Whisper models (`tiny`, `base`, `small`, `large-v3 turbo`) 100% locally on your iPhone's Neural Engine, with live waveform recording, history, and all 4 Catppuccin flavors.
-- **`WhisperKeyboard`** — Custom iOS Keyboard Extension (`UIInputViewController`) with a one-tap **Dictate with Whisper** pill, automatic transcript insertion on return, Undo, quick punctuation, Space, Backspace, Return, and 🌐 keyboard switching.
+- **`WhisperiOS`** — Main iOS app running OpenAI Whisper models (`tiny`, `base`, `small`, `large-v3 turbo`) 100% locally on your iPhone's Neural Engine, with a **Zero-Hop Background Audio Session** (`UIBackgroundModes: audio` + auto-sleep timer), live waveform recording, history, and all 4 Catppuccin flavors.
+- **`WhisperKeyboard`** — Custom iOS Keyboard Extension (`UIInputViewController`) that communicates with the armed background host over Darwin notifications + App Groups to record with live waveform bars and insert transcripts **directly into your active text box without leaving the app** (plus Undo, Insert Last, quick punctuation, Space, Backspace, Return, and 🌐 switching).
 
 ## Deploy to Your iPhone (Xcode)
 

@@ -1,6 +1,14 @@
 import Foundation
 import UIKit
 
+enum BackgroundSessionPhase: String {
+    case inactive = "inactive"
+    case armed = "armed"
+    case recording = "recording"
+    case transcribing = "transcribing"
+    case error = "error"
+}
+
 struct SavedTranscript: Identifiable, Codable, Hashable {
     let id: String
     let text: String
@@ -14,13 +22,18 @@ struct SavedTranscript: Identifiable, Codable, Hashable {
     }
 }
 
-/// Bridges data between the Main iOS App and the Custom Keyboard Extension.
-/// Uses an App Group container when provisioned (paid Apple Developer account),
-/// and automatically falls back to UIPasteboard + standard UserDefaults for Free Apple ID builds.
+/// Bridges state, live audio metering, and transcripts between the Main iOS App and WhisperKeyboard.
+/// Uses an App Group container for zero-hop in-place dictation when provisioned,
+/// and automatically falls back to URL scheme + UIPasteboard for Free Apple ID builds.
 enum SharedBridge {
-    /// Update this identifier to match your Apple Developer App Group if you enable App Groups in Xcode.
-    static let appGroupID = "group.com.runyourluck.whisperios"
+    /// Reads optional WhisperAppGroupID from Info.plist, defaulting to group.com.runyourluck.whisperios.
+    static var appGroupID: String {
+        (Bundle.main.object(forInfoDictionaryKey: "WhisperAppGroupID") as? String)
+            ?? "group.com.runyourluck.whisperios"
+    }
+
     static let dictateDeepLink = URL(string: "whisperios://dictate")!
+    static let armDeepLink = URL(string: "whisperios://arm")!
 
     private enum Keys {
         static let pendingText = "whisper.pendingKeyboardText"
@@ -30,6 +43,12 @@ enum SharedBridge {
         static let flavor = "whisper.catppuccinFlavor"
         static let selectedModel = "whisper.selectedModel"
         static let selectedLanguage = "whisper.selectedLanguage"
+        static let sessionPhase = "whisper.bg.phase"
+        static let sessionHeartbeat = "whisper.bg.heartbeat"
+        static let sessionError = "whisper.bg.error"
+        static let liveAudioLevel = "whisper.bg.liveLevel"
+        static let recordingStartedAt = "whisper.bg.recordingStartedAt"
+        static let idleTimeoutMinutes = "whisper.bg.idleTimeoutMinutes"
     }
 
     static var sharedDefaults: UserDefaults {
@@ -40,9 +59,67 @@ enum SharedBridge {
         FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: appGroupID) != nil
     }
 
+    // MARK: - Live Background Session State (Zero-Hop IPC)
+
+    static func publishSessionState(
+        phase: BackgroundSessionPhase,
+        error: String? = nil,
+        recordingStartedAt: Date? = nil
+    ) {
+        let d = sharedDefaults
+        d.set(phase.rawValue, forKey: Keys.sessionPhase)
+        if phase == .inactive {
+            d.removeObject(forKey: Keys.sessionHeartbeat)
+        } else {
+            d.set(Date().timeIntervalSince1970, forKey: Keys.sessionHeartbeat)
+        }
+        if let error {
+            d.set(error, forKey: Keys.sessionError)
+        } else {
+            d.removeObject(forKey: Keys.sessionError)
+        }
+        if let recordingStartedAt {
+            d.set(recordingStartedAt.timeIntervalSince1970, forKey: Keys.recordingStartedAt)
+        } else if phase != .recording {
+            d.removeObject(forKey: Keys.recordingStartedAt)
+        }
+        d.synchronize()
+        DarwinNotify.post(DarwinNotify.evtStateChanged)
+    }
+
+    static func updateHeartbeat(liveLevel: Double? = nil) {
+        let d = sharedDefaults
+        d.set(Date().timeIntervalSince1970, forKey: Keys.sessionHeartbeat)
+        if let liveLevel {
+            d.set(liveLevel, forKey: Keys.liveAudioLevel)
+        }
+        d.synchronize()
+    }
+
+    static func readLiveSessionState() -> (phase: BackgroundSessionPhase, isAlive: Bool, level: Double, startedAt: Date?, error: String?) {
+        guard isAppGroupAvailable else {
+            return (.inactive, false, 0.08, nil, nil)
+        }
+        let d = sharedDefaults
+        d.synchronize()
+        let raw = d.string(forKey: Keys.sessionPhase) ?? BackgroundSessionPhase.inactive.rawValue
+        let phase = BackgroundSessionPhase(rawValue: raw) ?? .inactive
+        let hb = d.double(forKey: Keys.sessionHeartbeat)
+        let age = Date().timeIntervalSince1970 - hb
+        // Host updates heartbeat every 1.5s while armed, or may be transcribing for up to 25s.
+        let maxAge: TimeInterval = (phase == .transcribing) ? 35.0 : 6.0
+        let alive = phase != .inactive && hb > 0 && age <= maxAge
+
+        let level = d.double(forKey: Keys.liveAudioLevel)
+        let startTs = d.double(forKey: Keys.recordingStartedAt)
+        let startedAt = startTs > 0 ? Date(timeIntervalSince1970: startTs) : nil
+        let err = d.string(forKey: Keys.sessionError)
+
+        return (alive ? phase : .inactive, alive, max(0.08, min(1.0, level)), startedAt, err)
+    }
+
     // MARK: - Keyboard Transcript Handoff
 
-    /// Called by the Main App when a dictation finishes so the Keyboard Extension can insert it immediately.
     static func publishTranscriptForKeyboard(_ text: String, alsoCopyToClipboard: Bool = true) {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return }
@@ -53,15 +130,15 @@ enum SharedBridge {
         defaults.set(trimmed, forKey: Keys.lastText)
         defaults.synchronize()
 
-        // Also mirror to UIPasteboard so Free Apple ID builds (without App Groups) work seamlessly.
         if alsoCopyToClipboard {
             UIPasteboard.general.string = trimmed
         }
+        DarwinNotify.post(DarwinNotify.evtStateChanged)
     }
 
-    /// Consumes any freshly transcribed text (within the last 2 minutes) for automatic insertion in the keyboard.
     static func consumePendingKeyboardTranscript(maxAgeSeconds: TimeInterval = 120) -> String? {
         let defaults = sharedDefaults
+        defaults.synchronize()
         guard let pending = defaults.string(forKey: Keys.pendingText), !pending.isEmpty else {
             return nil
         }
@@ -76,9 +153,10 @@ enum SharedBridge {
         return nil
     }
 
-    /// Returns the most recent transcript from App Group storage, or clipboard fallback (when Full Access is on).
     static func latestAvailableTranscript(hasFullAccess: Bool) -> String? {
-        if let saved = sharedDefaults.string(forKey: Keys.lastText), !saved.isEmpty {
+        let d = sharedDefaults
+        d.synchronize()
+        if let saved = d.string(forKey: Keys.lastText), !saved.isEmpty {
             return saved
         }
         if hasFullAccess, let clip = UIPasteboard.general.string, !clip.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
@@ -127,5 +205,14 @@ enum SharedBridge {
 
     static func saveLanguage(_ language: String) {
         sharedDefaults.set(language, forKey: Keys.selectedLanguage)
+    }
+
+    static func loadIdleTimeoutMinutes() -> Int {
+        let v = sharedDefaults.integer(forKey: Keys.idleTimeoutMinutes)
+        return v > 0 ? v : 15
+    }
+
+    static func saveIdleTimeoutMinutes(_ minutes: Int) {
+        sharedDefaults.set(minutes, forKey: Keys.idleTimeoutMinutes)
     }
 }

@@ -22,7 +22,9 @@ struct ContentView: View {
     @ObservedObject var theme: ThemeStore
     @ObservedObject var engine: WhisperKitEngine
     @ObservedObject var recorder: IOSAudioRecorder
+    @ObservedObject var bgSession: BackgroundDictationSession
     @Binding var launchedFromKeyboard: Bool
+    @Binding var armedFromKeyboard: Bool
 
     @State private var selectedTab: IOSTab = .dictate
     @State private var showReturnBanner: Bool = false
@@ -30,6 +32,7 @@ struct ContentView: View {
     @State private var copiedFeedback: Bool = false
 
     private var palette: CatppuccinPalette { theme.palette }
+    private let timeoutChoices = [5, 15, 30, 60]
 
     var body: some View {
         TabView(selection: $selectedTab) {
@@ -56,6 +59,137 @@ struct ContentView: View {
                 showReturnBanner = false
             }
         }
+        .onChange(of: armedFromKeyboard) { _, triggered in
+            if triggered {
+                selectedTab = .dictate
+            }
+        }
+    }
+
+    // MARK: - In-Place Background Keyboard Session Card
+
+    private var inPlaceSessionCard: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack(spacing: 12) {
+                ZStack {
+                    RoundedRectangle(cornerRadius: 12, style: .continuous)
+                        .fill(
+                            bgSession.isArmedOrActive
+                                ? AnyShapeStyle(palette.accentGradient)
+                                : AnyShapeStyle(palette.surface0)
+                        )
+                        .frame(width: 42, height: 42)
+                    Image(systemName: bgSession.isArmedOrActive ? "waveform.circle.fill" : "keyboard")
+                        .font(.system(size: 20, weight: .semibold))
+                        .foregroundStyle(bgSession.isArmedOrActive ? palette.crust : palette.subtext0)
+                }
+
+                VStack(alignment: .leading, spacing: 2) {
+                    HStack(spacing: 6) {
+                        Text("Zero-Hop Keyboard")
+                            .font(.subheadline.weight(.semibold))
+                            .foregroundStyle(palette.text)
+                        pill(
+                            bgSessionStatusLabel,
+                            tint: bgSessionStatusTint
+                        )
+                    }
+                    Text(
+                        bgSession.isArmedOrActive
+                            ? "Armed! Swipe back to any app — dictate right inside the keyboard with zero app switching."
+                            : "Arm once so the Whisper keyboard records & inserts speech directly without leaving your app."
+                    )
+                    .font(.caption)
+                    .foregroundStyle(palette.subtext0)
+                }
+
+                Spacer()
+
+                Toggle(
+                    "",
+                    isOn: Binding(
+                        get: { bgSession.isArmedOrActive },
+                        set: { shouldArm in
+                            if shouldArm {
+                                if recorder.isRecording {
+                                    _ = recorder.stopRecording()
+                                }
+                                bgSession.armSession()
+                            } else {
+                                armedFromKeyboard = false
+                                bgSession.disarmSession()
+                            }
+                        }
+                    )
+                )
+                .labelsHidden()
+                .tint(palette.green)
+            }
+
+            if !SharedBridge.isAppGroupAvailable {
+                HStack(spacing: 6) {
+                    Image(systemName: "info.circle.fill")
+                        .foregroundStyle(palette.peach)
+                        .font(.caption)
+                    Text("Enable App Groups (\(SharedBridge.appGroupID)) in Xcode Signing & Capabilities on both targets for zero-hop IPC.")
+                        .font(.caption2)
+                        .foregroundStyle(palette.subtext0)
+                }
+                .padding(9)
+                .background(palette.peach.opacity(0.10), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+            }
+
+            if bgSession.isArmedOrActive {
+                HStack {
+                    Text("Auto-sleep when idle")
+                        .font(.caption)
+                        .foregroundStyle(palette.subtext0)
+                    Spacer()
+                    Picker("Auto-sleep", selection: $bgSession.idleTimeoutMinutes) {
+                        ForEach(timeoutChoices, id: \.self) { mins in
+                            Text("\(mins) min").tag(mins)
+                        }
+                    }
+                    .pickerStyle(.segmented)
+                    .frame(width: 210)
+                }
+            }
+
+            if let err = bgSession.errorMessage {
+                Text(err)
+                    .font(.caption)
+                    .foregroundStyle(palette.red)
+            }
+        }
+        .padding(16)
+        .background(palette.mantle, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 18, style: .continuous)
+                .strokeBorder(
+                    bgSession.isArmedOrActive ? palette.green.opacity(0.5) : palette.surface0,
+                    lineWidth: 1.2
+                )
+        )
+    }
+
+    private var bgSessionStatusLabel: String {
+        switch bgSession.phase {
+        case .inactive: return "Off"
+        case .armed: return "Ready"
+        case .recording: return "Listening"
+        case .transcribing: return "Transcribing"
+        case .error: return "Error"
+        }
+    }
+
+    private var bgSessionStatusTint: Color {
+        switch bgSession.phase {
+        case .inactive: return palette.overlay1
+        case .armed: return palette.green
+        case .recording: return palette.red
+        case .transcribing: return palette.mauve
+        case .error: return palette.peach
+        }
     }
 
     // MARK: - Dictate Tab
@@ -63,17 +197,17 @@ struct ContentView: View {
     private var dictateTab: some View {
         NavigationStack {
             ScrollView {
-                VStack(spacing: 18) {
-                    if showReturnBanner {
+                VStack(spacing: 16) {
+                    if armedFromKeyboard && bgSession.isArmedOrActive {
                         HStack(spacing: 10) {
                             Image(systemName: "checkmark.circle.fill")
                                 .font(.title3)
                                 .foregroundStyle(palette.green)
                             VStack(alignment: .leading, spacing: 2) {
-                                Text("Ready for your Keyboard!")
+                                Text("In-Place Keyboard Armed!")
                                     .font(.subheadline.weight(.semibold))
                                     .foregroundStyle(palette.text)
-                                Text("Tap the top-left Back button to return — your text will insert automatically (and is copied to clipboard).")
+                                Text("Tap the top-left Back button now. You can dictate directly inside your keyboard without hopping back here.")
                                     .font(.caption)
                                     .foregroundStyle(palette.subtext0)
                             }
@@ -84,7 +218,30 @@ struct ContentView: View {
                         .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(palette.green.opacity(0.45), lineWidth: 1))
                     }
 
-                    // Status Pill Row
+                    if showReturnBanner {
+                        HStack(spacing: 10) {
+                            Image(systemName: "checkmark.circle.fill")
+                                .font(.title3)
+                                .foregroundStyle(palette.green)
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text("Ready for your Keyboard!")
+                                    .font(.subheadline.weight(.semibold))
+                                    .foregroundStyle(palette.text)
+                                Text("Tap the top-left Back button to return — your text will insert automatically.")
+                                    .font(.caption)
+                                    .foregroundStyle(palette.subtext0)
+                            }
+                            Spacer()
+                        }
+                        .padding(14)
+                        .background(palette.green.opacity(0.14), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                        .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(palette.green.opacity(0.45), lineWidth: 1))
+                    }
+
+                    // Zero-Hop Keyboard Session Control
+                    inPlaceSessionCard
+
+                    // Engine Status Pill Row
                     HStack(spacing: 8) {
                         HStack(spacing: 6) {
                             Circle()
@@ -110,9 +267,8 @@ struct ContentView: View {
                             .background(palette.mauve.opacity(0.14), in: Capsule())
                     }
 
-                    // Hero Recorder Card
-                    VStack(spacing: 20) {
-                        // Waveform
+                    // Hero Recorder Card (In-App Dictation)
+                    VStack(spacing: 18) {
                         HStack(alignment: .center, spacing: 4) {
                             ForEach(Array(recorder.levels.enumerated()), id: \.offset) { idx, level in
                                 let barColor = recorder.isRecording
@@ -120,17 +276,16 @@ struct ContentView: View {
                                     : palette.surface1
                                 Capsule()
                                     .fill(barColor)
-                                    .frame(width: 5, height: max(8, level * 54))
+                                    .frame(width: 5, height: max(8, level * 48))
                                     .animation(.easeOut(duration: 0.07), value: level)
                             }
                         }
-                        .frame(height: 58)
+                        .frame(height: 52)
 
                         Text(formatTimer(recorder.elapsedTime))
-                            .font(.system(size: 30, weight: .semibold, design: .monospaced))
+                            .font(.system(size: 28, weight: .semibold, design: .monospaced))
                             .foregroundStyle(recorder.isRecording ? palette.text : palette.subtext0)
 
-                        // Big Circular Record / Stop CTA
                         Button(action: toggleRecord) {
                             ZStack {
                                 Circle()
@@ -139,16 +294,16 @@ struct ContentView: View {
                                             ? AnyShapeStyle(palette.recordGradient)
                                             : AnyShapeStyle(palette.ctaGradient)
                                     )
-                                    .frame(width: 84, height: 84)
-                                    .shadow(color: (recorder.isRecording ? palette.red : palette.mauve).opacity(0.45), radius: 16, y: 6)
+                                    .frame(width: 78, height: 78)
+                                    .shadow(color: (recorder.isRecording ? palette.red : palette.mauve).opacity(0.45), radius: 14, y: 6)
 
                                 if engine.isTranscribing || engine.isLoadingModel {
                                     ProgressView()
                                         .tint(palette.crust)
-                                        .scaleEffect(1.3)
+                                        .scaleEffect(1.25)
                                 } else {
                                     Image(systemName: recorder.isRecording ? "stop.fill" : "mic.fill")
-                                        .font(.system(size: 32, weight: .bold))
+                                        .font(.system(size: 30, weight: .bold))
                                         .foregroundStyle(palette.crust)
                                 }
                             }
@@ -158,7 +313,7 @@ struct ContentView: View {
                         Text(
                             recorder.isRecording
                                 ? "Tap to stop & transcribe on Neural Engine"
-                                : (launchedFromKeyboard ? "Dictating for Keyboard" : "Tap microphone to dictate locally")
+                                : "Quick in-app dictation"
                         )
                         .font(.footnote)
                         .foregroundStyle(palette.subtext0)
@@ -170,7 +325,7 @@ struct ContentView: View {
                                 .multilineTextAlignment(.center)
                         }
                     }
-                    .padding(24)
+                    .padding(22)
                     .frame(maxWidth: .infinity)
                     .background(palette.mantle, in: RoundedRectangle(cornerRadius: 22, style: .continuous))
                     .overlay(
@@ -248,6 +403,8 @@ struct ContentView: View {
         NavigationStack {
             ScrollView {
                 VStack(alignment: .leading, spacing: 16) {
+                    inPlaceSessionCard
+
                     VStack(alignment: .leading, spacing: 12) {
                         Label("Enable Whisper Keyboard on iPhone", systemImage: "keyboard.badge.ellipsis")
                             .font(.headline)
@@ -255,8 +412,8 @@ struct ContentView: View {
 
                         stepRow("1", "Open iPhone Settings → General → Keyboard → Keyboards", tint: palette.mauve)
                         stepRow("2", "Tap Add New Keyboard… and select Whisper", tint: palette.sapphire)
-                        stepRow("3", "Tap Whisper → toggle Allow Full Access ON (enables deep-link + clipboard handoff)", tint: palette.teal)
-                        stepRow("4", "In any app, tap the 🌐 Globe key to switch to your Catppuccin Whisper keyboard", tint: palette.green)
+                        stepRow("3", "Tap Whisper → toggle Allow Full Access ON", tint: palette.teal)
+                        stepRow("4", "Turn Zero-Hop Keyboard ON above, then switch to Whisper with 🌐 in any app — speak directly in-place!", tint: palette.green)
 
                         Button {
                             if let url = URL(string: UIApplication.openSettingsURLString) {
@@ -276,12 +433,11 @@ struct ContentView: View {
                     .background(palette.mantle, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
                     .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous).strokeBorder(palette.surface0, lineWidth: 1))
 
-                    // Interactive Playground Box
                     VStack(alignment: .leading, spacing: 10) {
-                        Label("Test Your Keyboard Here", systemImage: "sparkles")
+                        Label("Test Zero-Hop Keyboard Here", systemImage: "sparkles")
                             .font(.subheadline.weight(.semibold))
                             .foregroundStyle(palette.lavender)
-                        Text("Tap below, switch to the Whisper keyboard with 🌐, and try dictating.")
+                        Text("Arm Zero-Hop above, tap below, switch to Whisper with 🌐, and dictate without leaving this screen.")
                             .font(.caption)
                             .foregroundStyle(palette.subtext0)
 
@@ -408,7 +564,6 @@ struct ContentView: View {
                         )
                     }
 
-                    // Catppuccin Theme Selector
                     VStack(alignment: .leading, spacing: 10) {
                         Text("CATPPUCCIN THEME")
                             .font(.caption2.weight(.bold))
@@ -450,6 +605,9 @@ struct ContentView: View {
     // MARK: - Helpers
 
     private func toggleRecord() {
+        if bgSession.isArmedOrActive {
+            bgSession.disarmSession()
+        }
         if recorder.isRecording {
             guard let captured = recorder.stopRecording() else { return }
             Task {
