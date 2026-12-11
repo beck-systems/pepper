@@ -2,9 +2,9 @@ import AVFoundation
 import Foundation
 import SwiftUI
 
-/// Keeps a lightweight background audio session armed (`UIBackgroundModes: audio`) so
-/// WhisperKeyboard can start/stop recording and receive WhisperKit transcripts IN-PLACE
-/// without ever hopping back and forth to the main app.
+/// Keeps a lightweight background audio session (`UIBackgroundModes: audio`) and a strictly
+/// local 127.0.0.1 loopback IPC server armed so WhisperKeyboard can start/stop recording and
+/// insert WhisperKit transcripts IN-PLACE — works on Free Apple IDs with zero App Groups!
 @MainActor
 final class BackgroundDictationSession: ObservableObject {
     @Published var phase: BackgroundSessionPhase = .inactive
@@ -19,22 +19,24 @@ final class BackgroundDictationSession: ObservableObject {
     private let whisperEngine: WhisperKitEngine
     private let audioEngine = AVAudioEngine()
     private let captureState = CaptureBufferState()
+    private var ipcServer: LoopbackIPCServer?
 
-    private var heartbeatTimer: Timer?
+    private var idleTimer: Timer?
     private var lastActivityAt: Date = Date()
     private var recordingStartedAt: Date?
-    private var lastLevelPublishTime: TimeInterval = 0
+    private var pendingTranscript: String?
+    private var lastTranscript: String?
     private var interruptionObserver: NSObjectProtocol?
 
     init(whisperEngine: WhisperKitEngine) {
         self.whisperEngine = whisperEngine
         self.idleTimeoutMinutes = SharedBridge.loadIdleTimeoutMinutes()
-        installDarwinListeners()
+        self.lastTranscript = whisperEngine.lastTranscript?.text
         installInterruptionObserver()
     }
 
     deinit {
-        DarwinNotify.removeAll(for: self)
+        ipcServer?.stop()
         if let obs = interruptionObserver {
             NotificationCenter.default.removeObserver(obs)
         }
@@ -56,21 +58,22 @@ final class BackgroundDictationSession: ObservableObject {
                         self?.startArmedEngine()
                     } else {
                         self?.errorMessage = "Microphone permission is required for in-place keyboard dictation."
-                        SharedBridge.publishSessionState(phase: .error, error: self?.errorMessage)
                     }
                 }
             }
         case .denied:
             errorMessage = "Enable Microphone access in Settings → Whisper."
-            SharedBridge.publishSessionState(phase: .error, error: errorMessage)
         @unknown default:
             errorMessage = "Unable to access microphone."
         }
     }
 
     func disarmSession() {
-        heartbeatTimer?.invalidate()
-        heartbeatTimer = nil
+        idleTimer?.invalidate()
+        idleTimer = nil
+
+        ipcServer?.stop()
+        ipcServer = nil
 
         captureState.cancelRecording()
         audioEngine.inputNode.removeTap(onBus: 0)
@@ -81,7 +84,8 @@ final class BackgroundDictationSession: ObservableObject {
 
         phase = .inactive
         liveLevel = 0.08
-        SharedBridge.publishSessionState(phase: .inactive)
+        recordingStartedAt = nil
+        DarwinNotify.post(DarwinNotify.evtStateChanged)
     }
 
     private func startArmedEngine() {
@@ -95,7 +99,6 @@ final class BackgroundDictationSession: ObservableObject {
             try session.setActive(true)
         } catch {
             errorMessage = "Could not activate background audio session: \(error.localizedDescription)"
-            SharedBridge.publishSessionState(phase: .error, error: errorMessage)
             return
         }
 
@@ -106,7 +109,6 @@ final class BackgroundDictationSession: ObservableObject {
             return
         }
 
-        // Target format: 16 kHz mono Float32 PCM (Whisper's native sample rate).
         guard let targetFormat = AVAudioFormat(
             commonFormat: .pcmFormatFloat32,
             sampleRate: 16000,
@@ -125,14 +127,9 @@ final class BackgroundDictationSession: ObservableObject {
             let level = Self.computeNormalizedRMS(buffer: buffer)
             stateBox.write(inputBuffer: buffer, converter: converter, targetFormat: targetFormat)
 
-            let now = CACurrentMediaTime()
             Task { @MainActor [weak self] in
                 guard let self, self.phase == .recording else { return }
                 self.liveLevel = CGFloat(level)
-                if now - self.lastLevelPublishTime >= 0.08 {
-                    self.lastLevelPublishTime = now
-                    SharedBridge.updateHeartbeat(liveLevel: level)
-                }
             }
         }
 
@@ -142,59 +139,99 @@ final class BackgroundDictationSession: ObservableObject {
         } catch {
             inputNode.removeTap(onBus: 0)
             errorMessage = "Could not start background audio engine: \(error.localizedDescription)"
-            SharedBridge.publishSessionState(phase: .error, error: errorMessage)
             return
         }
 
+        startLoopbackIPCServer()
+
         lastActivityAt = Date()
         phase = .armed
-        SharedBridge.publishSessionState(phase: .armed)
+        DarwinNotify.post(DarwinNotify.evtStateChanged)
 
-        // Pre-warm WhisperKit model in the background so first in-place dictation is fast.
+        // Pre-warm WhisperKit Core ML model in background so first in-place dictation is snappy.
         Task {
             await whisperEngine.loadSelectedModelIfNeeded()
         }
 
-        startHeartbeatTimer()
+        startIdleTimer()
     }
 
-    private func startHeartbeatTimer() {
-        heartbeatTimer?.invalidate()
-        heartbeatTimer = Timer.scheduledTimer(withTimeInterval: 1.5, repeats: true) { [weak self] _ in
+    private func startLoopbackIPCServer() {
+        ipcServer?.stop()
+        let server = LoopbackIPCServer { [weak self] command, reply in
             Task { @MainActor [weak self] in
-                guard let self, self.phase != .inactive else { return }
-                SharedBridge.updateHeartbeat()
+                guard let self else {
+                    reply(
+                        LoopbackIPCResponse(
+                            phase: BackgroundSessionPhase.inactive.rawValue,
+                            level: 0.08,
+                            elapsed: 0,
+                            pendingText: nil,
+                            lastText: nil,
+                            flavor: CatppuccinFlavor.mocha.rawValue,
+                            error: nil
+                        )
+                    )
+                    return
+                }
+                let response = self.handleIPCCommand(command)
+                reply(response)
+            }
+        }
+        server.start()
+        ipcServer = server
+    }
 
-                // Auto-sleep after idle timeout when not actively recording or transcribing.
-                if self.phase == .armed {
-                    let idleSeconds = Date().timeIntervalSince(self.lastActivityAt)
-                    if idleSeconds >= TimeInterval(self.idleTimeoutMinutes * 60) {
-                        self.disarmSession()
-                    }
+    private func handleIPCCommand(_ command: String) -> LoopbackIPCResponse {
+        switch command {
+        case "start":
+            beginBackgroundCapture()
+        case "stop":
+            finishBackgroundCaptureAndTranscribe()
+        case "cancel":
+            cancelBackgroundCapture()
+        case "consume":
+            let delivered = pendingTranscript
+            pendingTranscript = nil
+            return makeIPCResponse(pendingOverride: delivered)
+        default:
+            break
+        }
+        return makeIPCResponse(pendingOverride: pendingTranscript)
+    }
+
+    private func makeIPCResponse(pendingOverride: String?) -> LoopbackIPCResponse {
+        let elapsed: Double
+        if phase == .recording, let start = recordingStartedAt {
+            elapsed = max(0, Date().timeIntervalSince(start))
+        } else {
+            elapsed = 0
+        }
+        return LoopbackIPCResponse(
+            phase: phase.rawValue,
+            level: Double(liveLevel),
+            elapsed: elapsed,
+            pendingText: pendingOverride,
+            lastText: lastTranscript ?? whisperEngine.lastTranscript?.text,
+            flavor: SharedBridge.loadFlavor().rawValue,
+            error: errorMessage
+        )
+    }
+
+    private func startIdleTimer() {
+        idleTimer?.invalidate()
+        idleTimer = Timer.scheduledTimer(withTimeInterval: 10.0, repeats: true) { [weak self] _ in
+            Task { @MainActor [weak self] in
+                guard let self, self.phase == .armed else { return }
+                let idleSeconds = Date().timeIntervalSince(self.lastActivityAt)
+                if idleSeconds >= TimeInterval(self.idleTimeoutMinutes * 60) {
+                    self.disarmSession()
                 }
             }
         }
     }
 
-    // MARK: - Remote Keyboard Commands (Zero-Hop)
-
-    private func installDarwinListeners() {
-        DarwinNotify.observe(DarwinNotify.cmdStartRecording, observer: self) { [weak self] in
-            Task { @MainActor [weak self] in
-                self?.beginBackgroundCapture()
-            }
-        }
-        DarwinNotify.observe(DarwinNotify.cmdStopRecording, observer: self) { [weak self] in
-            Task { @MainActor [weak self] in
-                self?.finishBackgroundCaptureAndTranscribe()
-            }
-        }
-        DarwinNotify.observe(DarwinNotify.cmdCancelRecording, observer: self) { [weak self] in
-            Task { @MainActor [weak self] in
-                self?.cancelBackgroundCapture()
-            }
-        }
-    }
+    // MARK: - Background Capture & WhisperKit Pipeline
 
     private func beginBackgroundCapture() {
         guard phase == .armed else { return }
@@ -217,11 +254,11 @@ final class BackgroundDictationSession: ObservableObject {
             try captureState.startRecording(to: fileURL, format: targetFormat)
             lastActivityAt = Date()
             recordingStartedAt = Date()
+            errorMessage = nil
             phase = .recording
-            SharedBridge.publishSessionState(phase: .recording, recordingStartedAt: recordingStartedAt)
+            DarwinNotify.post(DarwinNotify.evtStateChanged)
         } catch {
             errorMessage = "Capture start failed: \(error.localizedDescription)"
-            SharedBridge.publishSessionState(phase: .error, error: errorMessage)
         }
     }
 
@@ -232,7 +269,7 @@ final class BackgroundDictationSession: ObservableObject {
         liveLevel = 0.08
         lastActivityAt = Date()
         phase = .armed
-        SharedBridge.publishSessionState(phase: .armed)
+        DarwinNotify.post(DarwinNotify.evtStateChanged)
     }
 
     private func finishBackgroundCaptureAndTranscribe() {
@@ -244,25 +281,31 @@ final class BackgroundDictationSession: ObservableObject {
 
         guard let capturedURL = captureState.finishRecording() else {
             phase = .armed
-            SharedBridge.publishSessionState(phase: .armed)
+            DarwinNotify.post(DarwinNotify.evtStateChanged)
             return
         }
 
         phase = .transcribing
-        SharedBridge.publishSessionState(phase: .transcribing)
+        DarwinNotify.post(DarwinNotify.evtStateChanged)
 
         Task {
-            _ = await whisperEngine.transcribe(
+            let text = await whisperEngine.transcribe(
                 audioURL: capturedURL,
                 duration: duration,
-                publishToKeyboard: true
+                publishToKeyboard: false
             )
             try? FileManager.default.removeItem(at: capturedURL)
             lastActivityAt = Date()
 
+            if let text, !text.isEmpty {
+                pendingTranscript = text
+                lastTranscript = text
+                SharedBridge.publishTranscriptForKeyboard(text, alsoCopyToClipboard: false)
+            }
+
             if phase == .transcribing {
                 phase = .armed
-                SharedBridge.publishSessionState(phase: .armed)
+                DarwinNotify.post(DarwinNotify.evtStateChanged)
             }
         }
     }
@@ -281,7 +324,7 @@ final class BackgroundDictationSession: ObservableObject {
                 if type == .ended {
                     try? AVAudioSession.sharedInstance().setActive(true)
                     try? self.audioEngine.start()
-                    SharedBridge.publishSessionState(phase: self.phase)
+                    DarwinNotify.post(DarwinNotify.evtStateChanged)
                 }
             }
         }
@@ -355,7 +398,6 @@ private final class CaptureBufferState: @unchecked Sendable {
                 return nil
             }
             provided = true
-            outStatus.pointee = .haveData
             return inputBuffer
         }
 
@@ -368,8 +410,8 @@ private final class CaptureBufferState: @unchecked Sendable {
     func finishRecording() -> URL? {
         lock.lock()
         capturing = false
-        audioFile = nil
         let url = currentURL
+        audioFile = nil
         currentURL = nil
         lock.unlock()
         return url
@@ -378,8 +420,8 @@ private final class CaptureBufferState: @unchecked Sendable {
     func cancelRecording() {
         lock.lock()
         capturing = false
-        audioFile = nil
         let url = currentURL
+        audioFile = nil
         currentURL = nil
         lock.unlock()
         if let url {

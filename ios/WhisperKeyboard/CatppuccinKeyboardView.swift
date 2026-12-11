@@ -149,7 +149,7 @@ struct CatppuccinKeyboardView: View {
                             .frame(width: 6.5, height: 6.5)
                         Image(systemName: model.bgAlive ? "mic.fill" : "waveform")
                             .font(.system(size: 13, weight: .bold))
-                        Text(model.bgAlive ? "Speak" : (model.hasAppGroup ? "Arm" : "Mic"))
+                        Text(model.bgAlive ? "Speak" : "Arm")
                             .font(.system(size: 12.5, weight: .bold, design: .rounded))
                     }
                     .foregroundStyle(palette.crust)

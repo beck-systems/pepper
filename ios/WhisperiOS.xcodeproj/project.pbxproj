@@ -7,7 +7,9 @@
 	objects = {
 
 /* Begin PBXBuildFile section */
+		14C9D6322EB08523BA88BC25 /* LoopbackIPC.swift in Sources */ = {isa = PBXBuildFile; fileRef = E968DD06A1681018FE6F0066 /* LoopbackIPC.swift */; };
 		1E66D3968F847302094DEC9E /* CatppuccinKeyboardView.swift in Sources */ = {isa = PBXBuildFile; fileRef = AB9D1A35ED25E4F2ADBD78AB /* CatppuccinKeyboardView.swift */; };
+		4CE59FB44B9BC6944570E6A1 /* LoopbackIPC.swift in Sources */ = {isa = PBXBuildFile; fileRef = E968DD06A1681018FE6F0066 /* LoopbackIPC.swift */; };
 		537520A069DE2861198A4B39 /* DarwinNotify.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8D1ACFF16A3B33A3758D6114 /* DarwinNotify.swift */; };
 		676C4628E338FAA05C3007A8 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = DDF4A7FF99A6891CB1B60E40 /* Assets.xcassets */; };
 		86FDF9E085C0CDD78FBDC02F /* SwipeTypingEngine.swift in Sources */ = {isa = PBXBuildFile; fileRef = C36E5A2187B8CF514F4E3AFC /* SwipeTypingEngine.swift */; };
@@ -65,6 +67,7 @@
 		DB4DB3E41B40EBF26D074CFD /* WhisperiOS.app */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.application; path = WhisperiOS.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		DDF4A7FF99A6891CB1B60E40 /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
 		E5CB2F077BEFB65D52D6BDB6 /* BackgroundDictationSession.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BackgroundDictationSession.swift; sourceTree = "<group>"; };
+		E968DD06A1681018FE6F0066 /* LoopbackIPC.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LoopbackIPC.swift; sourceTree = "<group>"; };
 		F6A615149AC03D0CBD631EB3 /* CatppuccinTheme.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CatppuccinTheme.swift; sourceTree = "<group>"; };
 		F8020DF86509B3E90126A9CC /* IOSAudioRecorder.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = IOSAudioRecorder.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
@@ -108,6 +111,7 @@
 			children = (
 				F6A615149AC03D0CBD631EB3 /* CatppuccinTheme.swift */,
 				8D1ACFF16A3B33A3758D6114 /* DarwinNotify.swift */,
+				E968DD06A1681018FE6F0066 /* LoopbackIPC.swift */,
 				AECC401458712D9347EBFA60 /* SharedBridge.swift */,
 			);
 			path = Shared;
@@ -237,6 +241,7 @@
 				ECAACB392F73F1B9C4850FF2 /* ContentView.swift in Sources */,
 				87B56FA0626BFA521127238E /* DarwinNotify.swift in Sources */,
 				F28C78BE67E5BAE627DDCB5F /* IOSAudioRecorder.swift in Sources */,
+				14C9D6322EB08523BA88BC25 /* LoopbackIPC.swift in Sources */,
 				BBA34DF29DAB5422F941463F /* SharedBridge.swift in Sources */,
 				E365446CBD4A16D1EFE3D376 /* WhisperKitEngine.swift in Sources */,
 				8A25102F492E42731C6D974F /* WhisperiOSApp.swift in Sources */,
@@ -251,6 +256,7 @@
 				E50A980720BD9A21F0C54FA1 /* CatppuccinTheme.swift in Sources */,
 				537520A069DE2861198A4B39 /* DarwinNotify.swift in Sources */,
 				B03D1D9B34FC1117A9ECFE71 /* KeyboardViewController.swift in Sources */,
+				4CE59FB44B9BC6944570E6A1 /* LoopbackIPC.swift in Sources */,
 				A5AD1891E941D27DB70821DE /* SharedBridge.swift in Sources */,
 				CBFDC6695132AE1D86D9B2A6 /* SwipeLexicon.swift in Sources */,
 				86FDF9E085C0CDD78FBDC02F /* SwipeTypingEngine.swift in Sources */,

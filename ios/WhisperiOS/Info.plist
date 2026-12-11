@@ -56,7 +56,5 @@
 		<string>UIInterfaceOrientationLandscapeLeft</string>
 		<string>UIInterfaceOrientationLandscapeRight</string>
 	</array>
-	<key>WhisperAppGroupID</key>
-	<string>group.com.runyourluck.whisperios</string>
 </dict>
 </plist>

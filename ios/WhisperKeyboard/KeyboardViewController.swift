@@ -8,13 +8,12 @@ final class KeyboardBridgeModel: ObservableObject {
     @Published var availableTranscript: String? = nil
     @Published var hasFullAccess: Bool = false
     @Published var needsGlobeKey: Bool = true
-    @Published var hasAppGroup: Bool = SharedBridge.isAppGroupAvailable
 
     // Full QWERTY + Swipe typing state
     @Published var shiftState: ShiftState = .shifted
     @Published var suggestions: [String] = []
 
-    // Live zero-hop background Whisper session state
+    // Live zero-hop background Whisper session state (via 127.0.0.1 loopback IPC)
     @Published var bgPhase: BackgroundSessionPhase = .inactive
     @Published var bgAlive: Bool = false
     @Published var waveformLevels: [CGFloat] = Array(repeating: 0.12, count: 16)
@@ -41,7 +40,6 @@ final class KeyboardViewController: UIInputViewController {
         haptic.prepare()
         bridgeModel.hasFullAccess = hasFullAccess
         bridgeModel.needsGlobeKey = needsInputModeSwitchKey
-        bridgeModel.hasAppGroup = SharedBridge.isAppGroupAvailable
 
         let keyboardView = CatppuccinKeyboardView(
             theme: theme,
@@ -94,7 +92,6 @@ final class KeyboardViewController: UIInputViewController {
         theme.reload()
         bridgeModel.hasFullAccess = hasFullAccess
         bridgeModel.needsGlobeKey = needsInputModeSwitchKey
-        bridgeModel.hasAppGroup = SharedBridge.isAppGroupAvailable
         updateAutoCapitalization()
         syncWithHostApp()
         startPolling()
@@ -316,49 +313,64 @@ final class KeyboardViewController: UIInputViewController {
         return candidate
     }
 
-    // MARK: - Live Whisper Zero-Hop Sync & Metering
+    // MARK: - Live Whisper Zero-Hop Sync & Metering (127.0.0.1 Loopback)
+
+    private var pollInFlight = false
 
     private func startPolling() {
         pollTimer?.invalidate()
-        pollTimer = Timer.scheduledTimer(withTimeInterval: 0.12, repeats: true) { [weak self] _ in
+        pollTimer = Timer.scheduledTimer(withTimeInterval: 0.18, repeats: true) { [weak self] _ in
             Task { @MainActor [weak self] in
-                self?.pollTick()
+                self?.syncWithHostApp()
             }
-        }
-    }
-
-    private func pollTick() {
-        let state = SharedBridge.readLiveSessionState()
-        bridgeModel.bgAlive = state.isAlive
-        bridgeModel.bgPhase = state.phase
-
-        if state.phase == .recording {
-            if let started = state.startedAt {
-                bridgeModel.recordingElapsed = max(0, Date().timeIntervalSince(started))
-            }
-            bridgeModel.waveformLevels.removeFirst()
-            bridgeModel.waveformLevels.append(CGFloat(state.level))
-        } else {
-            bridgeModel.recordingElapsed = 0
-        }
-
-        if let pending = SharedBridge.consumePendingKeyboardTranscript() {
-            applyIncomingTranscript(pending)
         }
     }
 
     private func syncWithHostApp() {
-        let state = SharedBridge.readLiveSessionState()
-        bridgeModel.bgAlive = state.isAlive
-        bridgeModel.bgPhase = state.phase
-        if let err = state.error, state.phase == .error {
+        guard hasFullAccess, !pollInFlight else { return }
+        pollInFlight = true
+        LoopbackIPCClient.send("status") { [weak self] resp in
+            guard let self else { return }
+            self.pollInFlight = false
+            self.applyHostResponse(resp)
+        }
+    }
+
+    private func applyHostResponse(_ resp: LoopbackIPCResponse?) {
+        guard let resp else {
+            bridgeModel.bgAlive = false
+            bridgeModel.bgPhase = .inactive
+            bridgeModel.recordingElapsed = 0
+            return
+        }
+
+        let phase = BackgroundSessionPhase(rawValue: resp.phase) ?? .inactive
+        bridgeModel.bgAlive = (phase != .inactive)
+        bridgeModel.bgPhase = phase
+        bridgeModel.recordingElapsed = resp.elapsed
+        bridgeModel.availableTranscript = resp.lastText
+
+        if let flavor = CatppuccinFlavor(rawValue: resp.flavor), theme.flavor != flavor {
+            theme.flavor = flavor
+        }
+
+        if phase == .recording {
+            bridgeModel.waveformLevels.removeFirst()
+            bridgeModel.waveformLevels.append(CGFloat(max(0.08, min(1.0, resp.level))))
+        }
+
+        if let err = resp.error, !err.isEmpty, phase == .error {
             bridgeModel.statusBanner = err
         }
 
-        if let pending = SharedBridge.consumePendingKeyboardTranscript() {
-            applyIncomingTranscript(pending)
+        if let pending = resp.pendingText, !pending.isEmpty {
+            // Atomically consume pending transcript so it is inserted exactly once.
+            LoopbackIPCClient.send("consume") { [weak self] consumed in
+                if let text = consumed?.pendingText, !text.isEmpty {
+                    self?.applyIncomingTranscript(text)
+                }
+            }
         }
-        bridgeModel.availableTranscript = SharedBridge.latestAvailableTranscript(hasFullAccess: hasFullAccess)
     }
 
     private func applyIncomingTranscript(_ text: String) {
@@ -383,45 +395,55 @@ final class KeyboardViewController: UIInputViewController {
 
     private func handlePrimaryMicTap() {
         haptic.impactOccurred()
+        guard hasFullAccess else {
+            bridgeModel.statusBanner = "Turn on Allow Full Access in Settings → Keyboards → Whisper"
+            return
+        }
+
         if bridgeModel.bgAlive {
             switch bridgeModel.bgPhase {
             case .armed:
                 bridgeModel.waveformLevels = Array(repeating: 0.12, count: 16)
                 bridgeModel.bgPhase = .recording
-                DarwinNotify.post(DarwinNotify.cmdStartRecording)
+                LoopbackIPCClient.send("start") { [weak self] resp in
+                    self?.applyHostResponse(resp)
+                }
             case .recording:
                 bridgeModel.bgPhase = .transcribing
-                DarwinNotify.post(DarwinNotify.cmdStopRecording)
+                LoopbackIPCClient.send("stop") { [weak self] resp in
+                    self?.applyHostResponse(resp)
+                }
             case .transcribing:
                 break
             case .inactive, .error:
-                openHostURL(bridgeModel.hasAppGroup ? SharedBridge.armDeepLink : SharedBridge.dictateDeepLink)
+                openHostURL(SharedBridge.armDeepLink)
             }
             return
         }
 
-        if bridgeModel.hasAppGroup {
-            openHostURL(SharedBridge.armDeepLink)
-        } else {
-            openHostURL(SharedBridge.dictateDeepLink)
-        }
+        // Not armed yet: one-time hop to arm the local background audio + loopback server.
+        openHostURL(SharedBridge.armDeepLink)
     }
 
     private func handleCancelRecording() {
         guard bridgeModel.bgAlive && bridgeModel.bgPhase == .recording else { return }
         bridgeModel.bgPhase = .armed
         bridgeModel.recordingElapsed = 0
-        DarwinNotify.post(DarwinNotify.cmdCancelRecording)
+        LoopbackIPCClient.send("cancel") { [weak self] resp in
+            self?.applyHostResponse(resp)
+        }
     }
 
     private func insertLatestAvailable() {
-        guard let latest = SharedBridge.latestAvailableTranscript(hasFullAccess: hasFullAccess) else {
-            bridgeModel.statusBanner = hasFullAccess
-                ? "No recent transcript yet"
-                : "Enable Allow Full Access in Settings → Keyboards"
+        if let latest = bridgeModel.availableTranscript, !latest.isEmpty {
+            applyIncomingTranscript(latest)
             return
         }
-        applyIncomingTranscript(latest)
+        if hasFullAccess, let clip = UIPasteboard.general.string, !clip.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            applyIncomingTranscript(clip.trimmingCharacters(in: .whitespacesAndNewlines))
+            return
+        }
+        bridgeModel.statusBanner = "No recent transcript yet"
     }
 
     private func undoLastInsertedText() {

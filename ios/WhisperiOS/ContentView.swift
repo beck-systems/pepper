@@ -126,17 +126,17 @@ struct ContentView: View {
                 .tint(palette.green)
             }
 
-            if !SharedBridge.isAppGroupAvailable {
+            if bgSession.isArmedOrActive {
                 HStack(spacing: 6) {
-                    Image(systemName: "info.circle.fill")
-                        .foregroundStyle(palette.peach)
+                    Image(systemName: "lock.shield.fill")
+                        .foregroundStyle(palette.teal)
                         .font(.caption)
-                    Text("Enable App Groups (\(SharedBridge.appGroupID)) in Xcode Signing & Capabilities on both targets for zero-hop IPC.")
+                    Text("Connected via on-device local loopback (100% offline, no App Group required).")
                         .font(.caption2)
                         .foregroundStyle(palette.subtext0)
                 }
                 .padding(9)
-                .background(palette.peach.opacity(0.10), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                .background(palette.teal.opacity(0.10), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
             }
 
             if bgSession.isArmedOrActive {

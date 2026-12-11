@@ -15,8 +15,7 @@ On-device OpenAI Whisper for iPhone powered by [WhisperKit](https://github.com/a
 1. Install **Xcode** from the Mac App Store (free).
 2. Open **`ios/WhisperiOS.xcodeproj`** in Xcode (Xcode will automatically fetch the `WhisperKit` Swift Package).
 3. Select the **WhisperiOS** project in the sidebar → **Signing & Capabilities**:
-   - Select your Apple ID under **Team** for **both** the `WhisperiOS` and `WhisperKeyboard` targets.
-   - *(Optional — Paid Apple Developer account only)*: Add the **App Groups** capability (`group.com.runyourluck.whisperios`) to both targets for instant zero-clipboard handoff. *(Free Apple ID builds work automatically via URL scheme + clipboard fallback.)*
+   - Select your Apple ID under **Team** for **both** the `WhisperiOS` and `WhisperKeyboard` targets. *(No paid Developer Account or App Groups required — Zero-Hop dictation uses strictly local `127.0.0.1` loopback IPC!)*
 4. Connect your iPhone, choose it as the Run destination, and press **`⌘R`** to install.
 5. On your iPhone:
    - Trust your developer certificate once under **Settings → General → VPN & Device Management**.
