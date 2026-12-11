@@ -38,7 +38,7 @@ final class WhisperEngine: ObservableObject {
     private let pythonPath: String
     private let workerScriptPath: String
 
-    init() {
+    init(autoStart: Bool = true) {
         let info = Bundle.main.infoDictionary ?? [:]
         let configuredPython = info["WhisperPythonPath"] as? String
         let bundledWorker = Bundle.main.path(forResource: "whisper_worker", ofType: "py")
@@ -65,7 +65,9 @@ final class WhisperEngine: ObservableObject {
             self.workerScriptPath = "\(cwd)/backend/whisper_worker.py"
         }
 
-        startWorker()
+        if autoStart {
+            startWorker()
+        }
     }
 
     func startWorker() {

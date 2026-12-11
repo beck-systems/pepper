@@ -8,6 +8,18 @@ A native SwiftUI macOS desktop dashboard and global **`Fn` (🌐)** speech-to-te
 ![Catppuccin](https://img.shields.io/badge/Theme-Catppuccin-f5c2e7?style=flat-square)
 ![License](https://img.shields.io/badge/License-MIT-94e2d5?style=flat-square)
 
+<p align="center">
+  <img src="docs/screenshots/studio-mocha.png" alt="Whisper Studio — Catppuccin Mocha" width="100%" />
+</p>
+
+---
+
+## Screenshots
+
+| Global `Fn` (🌐) Dictation | Local Model Manager |
+| :---: | :---: |
+| <img src="docs/screenshots/fn-dictation-mocha.png" alt="Fn Dictation Dashboard" width="100%" /> | <img src="docs/screenshots/models-mocha.png" alt="OpenAI Whisper Models Manager" width="100%" /> |
+
 ---
 
 ## Highlights

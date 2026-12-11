@@ -10,16 +10,36 @@ struct ContentView: View {
     @ObservedObject var theme: ThemeManager
     @Binding var incomingExternalFile: URL?
 
-    @State private var selectedTab: DashboardTab = .studio
+    @State private var selectedTab: DashboardTab
     @State private var selectedFileURL: URL? = nil
     @State private var selectedTask: WhisperTask = .transcribe
     @State private var autoTranscribeRecording: Bool = true
-    @State private var viewMode: TranscriptViewMode = .plainText
+    @State private var viewMode: TranscriptViewMode
     @State private var searchQuery: String = ""
     @State private var isDropTargeted: Bool = false
     @State private var copiedFeedback: Bool = false
     @State private var exportBannerMessage: String? = nil
     @State private var editableText: String = ""
+
+    init(
+        engine: WhisperEngine,
+        recorder: AudioRecorder,
+        player: AudioPlayerController,
+        fnDictation: FnDictationManager,
+        theme: ThemeManager,
+        incomingExternalFile: Binding<URL?>,
+        initialTab: DashboardTab = .studio,
+        initialViewMode: TranscriptViewMode = .plainText
+    ) {
+        self.engine = engine
+        self.recorder = recorder
+        self.player = player
+        self.fnDictation = fnDictation
+        self.theme = theme
+        self._incomingExternalFile = incomingExternalFile
+        self._selectedTab = State(initialValue: initialTab)
+        self._viewMode = State(initialValue: initialViewMode)
+    }
 
     private var palette: CatppuccinPalette { theme.palette }
 
@@ -35,6 +55,11 @@ struct ContentView: View {
         .background(WindowChromeConfigurator(backgroundColor: palette.crust, isDark: theme.flavor.isDark))
         .preferredColorScheme(theme.colorScheme)
         .frame(minWidth: 1020, minHeight: 680)
+        .onAppear {
+            if let result = engine.currentResult, editableText.isEmpty {
+                editableText = result.text
+            }
+        }
         .onChange(of: engine.currentResult?.id) { _, _ in
             if let result = engine.currentResult {
                 editableText = result.text

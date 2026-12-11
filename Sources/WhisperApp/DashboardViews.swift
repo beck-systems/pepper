@@ -313,6 +313,7 @@ struct FnDictationDashboardView: View {
                                         .font(.system(size: 11.5))
                                         .foregroundStyle(palette.subtext0)
                                 }
+                                .frame(maxWidth: .infinity, alignment: .leading)
                             }
                             .toggleStyle(.switch)
                             .tint(palette.mauve)
@@ -328,6 +329,7 @@ struct FnDictationDashboardView: View {
                                         .font(.system(size: 11.5))
                                         .foregroundStyle(palette.subtext0)
                                 }
+                                .frame(maxWidth: .infinity, alignment: .leading)
                             }
                             .toggleStyle(.switch)
                             .tint(palette.mauve)
