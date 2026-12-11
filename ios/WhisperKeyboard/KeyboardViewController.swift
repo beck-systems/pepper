@@ -313,13 +313,14 @@ final class KeyboardViewController: UIInputViewController {
         return candidate
     }
 
-    // MARK: - Live Whisper Zero-Hop Sync & Metering (127.0.0.1 Loopback)
+    // MARK: - Live Whisper Zero-Hop Sync & Metering (Private Pasteboard + Darwin + Loopback)
 
     private var pollInFlight = false
+    private var lastConsumedPendingId: String? = nil
 
     private func startPolling() {
         pollTimer?.invalidate()
-        pollTimer = Timer.scheduledTimer(withTimeInterval: 0.18, repeats: true) { [weak self] _ in
+        pollTimer = Timer.scheduledTimer(withTimeInterval: 0.14, repeats: true) { [weak self] _ in
             Task { @MainActor [weak self] in
                 self?.syncWithHostApp()
             }
@@ -327,7 +328,19 @@ final class KeyboardViewController: UIInputViewController {
     }
 
     private func syncWithHostApp() {
-        guard hasFullAccess, !pollInFlight else { return }
+        // Fast path: Team-scoped private named pasteboard (synchronous, zero network, works on Free Apple IDs!)
+        if let boardState = PrivatePasteboardIPC.readState() {
+            applyHostResponse(boardState)
+            return
+        }
+
+        // Secondary path: 127.0.0.1 loopback TCP (requires Full Access)
+        guard hasFullAccess, !pollInFlight else {
+            bridgeModel.bgAlive = false
+            bridgeModel.bgPhase = .inactive
+            bridgeModel.recordingElapsed = 0
+            return
+        }
         pollInFlight = true
         LoopbackIPCClient.send("status") { [weak self] resp in
             guard let self else { return }
@@ -363,12 +376,15 @@ final class KeyboardViewController: UIInputViewController {
             bridgeModel.statusBanner = err
         }
 
-        if let pending = resp.pendingText, !pending.isEmpty {
-            // Atomically consume pending transcript so it is inserted exactly once.
-            LoopbackIPCClient.send("consume") { [weak self] consumed in
-                if let text = consumed?.pendingText, !text.isEmpty {
-                    self?.applyIncomingTranscript(text)
-                }
+        if let pid = resp.pendingId,
+           pid != lastConsumedPendingId,
+           let pending = resp.pendingText,
+           !pending.isEmpty {
+            lastConsumedPendingId = pid
+            applyIncomingTranscript(pending)
+            DarwinNotify.post(DarwinNotify.cmdConsumePending)
+            if hasFullAccess {
+                LoopbackIPCClient.send("consume") { _ in }
             }
         }
     }
@@ -395,23 +411,25 @@ final class KeyboardViewController: UIInputViewController {
 
     private func handlePrimaryMicTap() {
         haptic.impactOccurred()
-        guard hasFullAccess else {
-            bridgeModel.statusBanner = "Turn on Allow Full Access in Settings → Keyboards → Whisper"
-            return
-        }
 
         if bridgeModel.bgAlive {
             switch bridgeModel.bgPhase {
             case .armed:
                 bridgeModel.waveformLevels = Array(repeating: 0.12, count: 16)
                 bridgeModel.bgPhase = .recording
-                LoopbackIPCClient.send("start") { [weak self] resp in
-                    self?.applyHostResponse(resp)
+                DarwinNotify.post(DarwinNotify.cmdStartRecording)
+                if hasFullAccess {
+                    LoopbackIPCClient.send("start") { [weak self] resp in
+                        if let resp { self?.applyHostResponse(resp) }
+                    }
                 }
             case .recording:
                 bridgeModel.bgPhase = .transcribing
-                LoopbackIPCClient.send("stop") { [weak self] resp in
-                    self?.applyHostResponse(resp)
+                DarwinNotify.post(DarwinNotify.cmdStopRecording)
+                if hasFullAccess {
+                    LoopbackIPCClient.send("stop") { [weak self] resp in
+                        if let resp { self?.applyHostResponse(resp) }
+                    }
                 }
             case .transcribing:
                 break
@@ -421,7 +439,7 @@ final class KeyboardViewController: UIInputViewController {
             return
         }
 
-        // Not armed yet: one-time hop to arm the local background audio + loopback server.
+        // Not armed yet: one-time hop to arm the background audio session.
         openHostURL(SharedBridge.armDeepLink)
     }
 
@@ -429,8 +447,11 @@ final class KeyboardViewController: UIInputViewController {
         guard bridgeModel.bgAlive && bridgeModel.bgPhase == .recording else { return }
         bridgeModel.bgPhase = .armed
         bridgeModel.recordingElapsed = 0
-        LoopbackIPCClient.send("cancel") { [weak self] resp in
-            self?.applyHostResponse(resp)
+        DarwinNotify.post(DarwinNotify.cmdCancelRecording)
+        if hasFullAccess {
+            LoopbackIPCClient.send("cancel") { [weak self] resp in
+                if let resp { self?.applyHostResponse(resp) }
+            }
         }
     }
 

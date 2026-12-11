@@ -7,6 +7,7 @@ enum DarwinNotify {
     static let cmdStartRecording = "com.runyourluck.whisperios.cmd.startRecording"
     static let cmdStopRecording = "com.runyourluck.whisperios.cmd.stopRecording"
     static let cmdCancelRecording = "com.runyourluck.whisperios.cmd.cancelRecording"
+    static let cmdConsumePending = "com.runyourluck.whisperios.cmd.consumePending"
     static let evtStateChanged = "com.runyourluck.whisperios.evt.stateChanged"
 
     static func post(_ name: String) {

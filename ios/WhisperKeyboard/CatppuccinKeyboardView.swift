@@ -185,11 +185,20 @@ struct CatppuccinKeyboardView: View {
                     }
                 } else {
                     HStack(spacing: 6) {
-                        Text(model.statusBanner ?? (model.bgAlive ? "Swipe or tap · Zero-Hop Ready" : "Swipe or tap to type"))
-                            .font(.system(size: 12, weight: .medium))
-                            .foregroundStyle(model.statusBanner != nil ? palette.green : palette.subtext0)
-                            .lineLimit(1)
-                            .padding(.leading, 4)
+                        Text(
+                            model.statusBanner
+                                ?? (!model.hasFullAccess
+                                    ? "Enable Allow Full Access in Settings"
+                                    : (model.bgAlive ? "Swipe or tap · Zero-Hop Ready" : "Tap Arm in Whisper for Zero-Hop"))
+                        )
+                        .font(.system(size: 12, weight: .medium))
+                        .foregroundStyle(
+                            model.statusBanner != nil
+                                ? palette.green
+                                : (!model.hasFullAccess ? palette.peach : (model.bgAlive ? palette.green : palette.subtext0))
+                        )
+                        .lineLimit(1)
+                        .padding(.leading, 4)
 
                         Spacer()
 

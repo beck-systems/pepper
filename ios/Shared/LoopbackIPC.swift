@@ -1,25 +1,62 @@
 import Foundation
 import Network
+import UIKit
 
-/// Compact JSON payload returned by WhisperiOS's loopback-only IPC server (127.0.0.1)
-/// to WhisperKeyboard. Strictly local kernel loopback — zero network/internet traffic,
-/// works offline in Airplane Mode, and requires NO paid Apple Developer App Group entitlement.
+/// Compact JSON state shared between WhisperiOS (background audio host) and WhisperKeyboard.
 struct LoopbackIPCResponse: Codable {
     let phase: String
     let level: Double
     let elapsed: Double
+    let pendingId: String?
     let pendingText: String?
     let lastText: String?
     let flavor: String
     let error: String?
+    let heartbeat: Double
+}
+
+/// Primary zero-hop IPC transport: Team-scoped private named UIPasteboard + Darwin Notifications.
+/// Works on Free Apple IDs (same Team ID) without App Groups, never touches the network,
+/// never modifies the user's general clipboard, and never triggers the iOS "Allow Paste" banner.
+enum PrivatePasteboardIPC {
+    private static let boardName = UIPasteboard.Name("com.runyourluck.whisperios.ipc.v1")
+
+    static func writeState(_ state: LoopbackIPCResponse) {
+        guard let board = UIPasteboard(name: boardName, create: true),
+              let data = try? JSONEncoder().encode(state),
+              let json = String(data: data, encoding: .utf8) else {
+            return
+        }
+        board.string = json
+    }
+
+    static func readState() -> LoopbackIPCResponse? {
+        guard let board = UIPasteboard(name: boardName, create: false),
+              let json = board.string,
+              let data = json.data(using: .utf8),
+              let decoded = try? JSONDecoder().decode(LoopbackIPCResponse.self, from: data) else {
+            return nil
+        }
+        let age = Date().timeIntervalSince1970 - decoded.heartbeat
+        let maxAge: TimeInterval = (decoded.phase == BackgroundSessionPhase.transcribing.rawValue) ? 45.0 : 8.0
+        guard decoded.phase != BackgroundSessionPhase.inactive.rawValue, age <= maxAge else {
+            return nil
+        }
+        return decoded
+    }
+
+    static func clear() {
+        if let board = UIPasteboard(name: boardName, create: false) {
+            board.items = []
+        }
+    }
 }
 
 enum LoopbackIPCConfig {
     static let port: NWEndpoint.Port = 49217
 }
 
-/// Runs inside WhisperiOS while the background audio session is armed.
-/// Binds strictly to 127.0.0.1 (IPv4 loopback) so it is unreachable from Wi-Fi or cellular.
+/// Secondary zero-hop IPC transport: strictly local 127.0.0.1 loopback TCP server inside WhisperiOS.
 final class LoopbackIPCServer: @unchecked Sendable {
     private let queue = DispatchQueue(label: "com.runyourluck.whisperios.loopback.server")
     private var listener: NWListener?
@@ -40,13 +77,18 @@ final class LoopbackIPCServer: @unchecked Sendable {
 
         do {
             let l = try NWListener(using: params)
+            l.stateUpdateHandler = { state in
+                if case .failed(let err) = state {
+                    print("[WhisperIPC] Loopback listener failed: \(err)")
+                }
+            }
             l.newConnectionHandler = { [weak self] conn in
                 self?.handle(connection: conn)
             }
             l.start(queue: queue)
             self.listener = l
         } catch {
-            // Listener failed to bind; host remains functional for in-app recording.
+            print("[WhisperIPC] Loopback listener init error: \(error)")
         }
     }
 
@@ -78,12 +120,11 @@ final class LoopbackIPCServer: @unchecked Sendable {
     }
 }
 
-/// Runs inside WhisperKeyboard while active on screen to send commands ("status", "start",
-/// "stop", "cancel", "consume") to the backgrounded WhisperiOS app over 127.0.0.1.
+/// Secondary zero-hop IPC client over 127.0.0.1.
 enum LoopbackIPCClient {
     private static let queue = DispatchQueue(label: "com.runyourluck.whisperios.loopback.client")
 
-    static func send(_ command: String, timeout: TimeInterval = 0.35, completion: @escaping @MainActor (LoopbackIPCResponse?) -> Void) {
+    static func send(_ command: String, timeout: TimeInterval = 0.25, completion: @escaping @MainActor (LoopbackIPCResponse?) -> Void) {
         let endpoint = NWEndpoint.hostPort(
             host: NWEndpoint.Host.ipv4(.loopback),
             port: LoopbackIPCConfig.port
