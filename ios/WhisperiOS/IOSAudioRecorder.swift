@@ -39,7 +39,7 @@ final class IOSAudioRecorder: NSObject, ObservableObject {
     private func beginCapture() {
         let session = AVAudioSession.sharedInstance()
         do {
-            try session.setCategory(.playAndRecord, mode: .measurement, options: [.defaultToSpeaker, .allowBluetooth])
+            try session.setCategory(.playAndRecord, mode: .measurement, options: [.defaultToSpeaker, .allowBluetoothHFP])
             try session.setActive(true)
         } catch {
             permissionError = "Audio session error: \(error.localizedDescription)"
