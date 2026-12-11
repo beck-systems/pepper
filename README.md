@@ -1,0 +1,101 @@
+# Whisper for macOS
+
+A native SwiftUI macOS desktop dashboard and global **`Fn` (🌐)** speech-to-text dictation app powered by [OpenAI Whisper](https://github.com/openai/whisper) and styled with [Catppuccin](https://github.com/catppuccin/catppuccin) — running **100% locally** on Apple Silicon.
+
+![macOS](https://img.shields.io/badge/macOS-14%2B%20Apple%20Silicon-cba6f7?style=flat-square&logo=apple&logoColor=1e1e2e)
+![SwiftUI](https://img.shields.io/badge/UI-Native%20SwiftUI-89b4fa?style=flat-square&logo=swift&logoColor=1e1e2e)
+![OpenAI Whisper](https://img.shields.io/badge/Engine-OpenAI%20Whisper-a6e3a1?style=flat-square)
+![Catppuccin](https://img.shields.io/badge/Theme-Catppuccin-f5c2e7?style=flat-square)
+![License](https://img.shields.io/badge/License-MIT-94e2d5?style=flat-square)
+
+---
+
+## Highlights
+
+- **Global `Fn` (🌐) Dictation Anywhere:** Dictate into *any* Mac app (Slack, Notes, Chrome, VS Code, Terminal, Mail) with a floating non-activating HUD pill and automatic cursor paste (with optional clipboard restore). Toggle seamlessly between:
+  - **Hold `Fn`** (Push-to-Talk)
+  - **Double-tap `Fn`** (Hands-free Toggle; `Esc` cancels)
+- **Catppuccin Dashboard (All 4 Flavors):** Switch live between **Mocha**, **Macchiato**, **Frappé**, and **Latte** from the navigation rail or menu bar, complete with a seamless borderless window and a Catppuccin Mocha waveform app icon.
+- **Studio Workspace:** Side-by-side **Drag & Drop Audio/Video** (`MP3`, `WAV`, `M4A`, `MP4`, `MOV`, `FLAC`, `OGG`, `WebM`, `AAC`, `AIFF`, `MKV`) and **Live Microphone** recording with real-time waveform visualization and built-in audio preview scrubbing.
+- **Interactive Transcript Canvas:** Switch between editable **Plain Text** and searchable **Timestamps** (click any timestamp to jump audio playback to that moment). Export to **TXT**, **SRT**, **VTT**, or **JSON**.
+- **Local Model Manager:** Manage all 6 OpenAI Whisper models (`tiny`, `base`, `small`, `medium`, `turbo`, `large-v3`) with speed/accuracy indicators, live download progress, background preloading for instant dictation, and cache cleanup.
+- **100% Private & Offline:** Audio never leaves your Mac. Models are cached locally in `~/.cache/whisper`.
+
+---
+
+## Quick Install (Apple Silicon macOS)
+
+### Prerequisites
+- macOS 14.0+ on Apple Silicon (`arm64`)
+- Python 3.10+ (`python3`)
+- Xcode Command Line Tools (`xcode-select --install`)
+
+### One-Command Setup
+```bash
+git clone https://github.com/RunYourLuck/whisper-macos.git
+cd whisper-macos
+./scripts/setup.sh
+```
+
+This creates a local Python `.venv`, installs `openai-whisper` + bundled FFmpeg (`imageio-ffmpeg`), compiles the native SwiftUI app, generates `Whisper.icns`, ad-hoc signs the bundle, and installs **`/Applications/Whisper.app`**.
+
+### Setting Up Global `Fn` (🌐) Dictation
+1. Open **Whisper** → **Fn Dictation** tab.
+2. Click **Grant Accessibility…** and enable **Whisper** under **System Settings → Privacy & Security → Accessibility**.
+3. Click **Keyboard 🌐…** and set **"Press 🌐 key to"** → **Do Nothing** so macOS doesn't trigger the Emoji picker or Apple Dictation.
+
+---
+
+## Keyboard Shortcuts
+
+| Shortcut | Action |
+| --- | --- |
+| **Hold `Fn`** or **Double-tap `Fn`** | Global speech-to-text anywhere on macOS |
+| `Esc` | Cancel active `Fn` dictation |
+| `⌘O` | Open audio or video file |
+| `⇧⌘R` | Start / stop microphone recording in Studio |
+| `⌘↩` | Transcribe selected file |
+
+---
+
+## Architecture
+
+```text
+whisper-macos/
+├── Sources/WhisperApp/          # Native SwiftUI + AppKit + AVFoundation macOS app
+│   ├── WhisperAppMain.swift     # App lifecycle, hidden titlebar window, menu commands
+│   ├── ContentView.swift        # Navigation rail, top bar, Studio dashboard
+│   ├── DashboardViews.swift     # Fn Dictation, History, and Models dashboard views
+│   ├── CatppuccinTheme.swift    # Mocha, Macchiato, Frappé, and Latte palettes
+│   ├── FnDictationManager.swift # Global Fn (keyCode 63) state machine
+│   ├── DictationHUD.swift       # Non-activating floating HUD NSPanel
+│   ├── TextInjector.swift       # Accessibility check + Cmd+V paste + clipboard restore
+│   ├── MenuBarController.swift  # NSStatusItem menu bar controls
+│   ├── WhisperEngine.swift      # Persistent Python worker bridge (NDJSON)
+│   ├── AudioRecorder.swift      # AVAudioRecorder with real-time dB metering
+│   ├── AudioPlayer.swift        # AVAudioPlayer for segment timestamp playback
+│   └── TranscriptExporter.swift # TXT, SRT, VTT, and JSON formatting & NSSavePanel
+├── backend/
+│   └── whisper_worker.py        # Persistent OpenAI Whisper NDJSON worker + progress hooks
+├── scripts/
+│   ├── setup.sh                 # One-command venv + build + install
+│   ├── build_app.sh             # Swift compiler, Info.plist, icon, codesign & install
+│   └── generate_icon.swift      # Native CoreGraphics Catppuccin .icns generator
+└── requirements.txt             # openai-whisper, imageio-ffmpeg, truststore
+```
+
+---
+
+## Rebuilding After Edits
+
+```bash
+./scripts/build_app.sh --install
+```
+
+---
+
+## Credits & License
+
+- Speech recognition powered by [OpenAI Whisper](https://github.com/openai/whisper) (MIT License)
+- Color palettes from [Catppuccin](https://github.com/catppuccin/catppuccin) (MIT License)
+- Released under the [MIT License](LICENSE)
