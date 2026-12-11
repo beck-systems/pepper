@@ -328,24 +328,31 @@ final class KeyboardViewController: UIInputViewController {
     }
 
     private func syncWithHostApp() {
-        // Fast path: Team-scoped private named pasteboard (synchronous, zero network, works on Free Apple IDs!)
-        if let boardState = PrivatePasteboardIPC.readState() {
-            applyHostResponse(boardState)
+        // Primary path: live 127.0.0.1 loopback directly into backgrounded WhisperiOS RAM
+        // (always fresh even while WhisperiOS is in the background, whereas iOS restricts
+        // background writes to UIPasteboard).
+        if hasFullAccess {
+            guard !pollInFlight else { return }
+            pollInFlight = true
+            LoopbackIPCClient.send("status") { [weak self] resp in
+                guard let self else { return }
+                self.pollInFlight = false
+                if let resp {
+                    self.applyHostResponse(resp)
+                } else if let boardState = PrivatePasteboardIPC.readState() {
+                    self.applyHostResponse(boardState)
+                } else {
+                    self.applyHostResponse(nil)
+                }
+            }
             return
         }
 
-        // Secondary path: 127.0.0.1 loopback TCP (requires Full Access)
-        guard hasFullAccess, !pollInFlight else {
-            bridgeModel.bgAlive = false
-            bridgeModel.bgPhase = .inactive
-            bridgeModel.recordingElapsed = 0
-            return
-        }
-        pollInFlight = true
-        LoopbackIPCClient.send("status") { [weak self] resp in
-            guard let self else { return }
-            self.pollInFlight = false
-            self.applyHostResponse(resp)
+        // Fallback when Full Access is off: private named pasteboard only.
+        if let boardState = PrivatePasteboardIPC.readState() {
+            applyHostResponse(boardState)
+        } else {
+            applyHostResponse(nil)
         }
     }
 

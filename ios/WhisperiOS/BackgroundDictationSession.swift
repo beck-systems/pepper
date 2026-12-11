@@ -2,10 +2,9 @@ import AVFoundation
 import Foundation
 import SwiftUI
 
-/// Keeps a lightweight background audio session (`UIBackgroundModes: audio`) armed and bridges
-/// with WhisperKeyboard using dual on-device transports:
-///   1) Private team-scoped named UIPasteboard + Darwin notifications (works on Free Apple IDs, zero network)
-///   2) Strictly local 127.0.0.1 loopback TCP server
+/// Keeps a lightweight background audio session (`UIBackgroundModes: audio`) armed so
+/// WhisperKeyboard can dictate IN-PLACE with automatic end-of-speech silence detection (VAD)
+/// and zero app hopping — works on Free Apple IDs via 127.0.0.1 loopback + private pasteboard.
 @MainActor
 final class BackgroundDictationSession: ObservableObject {
     @Published var phase: BackgroundSessionPhase = .inactive
@@ -14,12 +13,18 @@ final class BackgroundDictationSession: ObservableObject {
     @Published var idleTimeoutMinutes: Int {
         didSet { SharedBridge.saveIdleTimeoutMinutes(idleTimeoutMinutes) }
     }
+    @Published var autoStopOnSilence: Bool {
+        didSet { SharedBridge.saveAutoStopOnSilence(autoStopOnSilence) }
+    }
+    @Published var autoStopPauseSeconds: Double {
+        didSet { SharedBridge.saveAutoStopPauseSeconds(autoStopPauseSeconds) }
+    }
 
     var isArmedOrActive: Bool { phase != .inactive }
 
     private let whisperEngine: WhisperKitEngine
     private let audioEngine = AVAudioEngine()
-    private let captureState = CaptureBufferState()
+    private let sampleStore = InMemoryAudioCapture()
     private var ipcServer: LoopbackIPCServer?
 
     private var heartbeatTimer: Timer?
@@ -31,9 +36,18 @@ final class BackgroundDictationSession: ObservableObject {
     private var lastLevelPublishTime: TimeInterval = 0
     private var interruptionObserver: NSObjectProtocol?
 
+    // End-of-speech Voice Activity Detection (VAD) state
+    private var speechDetected = false
+    private var consecutiveSpeechChunks = 0
+    private var lastSpeechAt: Date?
+    private var noiseFloorDb: Double = -50.0
+    private var calibrationSamples = 0
+
     init(whisperEngine: WhisperKitEngine) {
         self.whisperEngine = whisperEngine
         self.idleTimeoutMinutes = SharedBridge.loadIdleTimeoutMinutes()
+        self.autoStopOnSilence = SharedBridge.loadAutoStopOnSilence()
+        self.autoStopPauseSeconds = SharedBridge.loadAutoStopPauseSeconds()
         self.lastTranscript = whisperEngine.lastTranscript?.text
         installDarwinListeners()
         installInterruptionObserver()
@@ -80,7 +94,7 @@ final class BackgroundDictationSession: ObservableObject {
         ipcServer?.stop()
         ipcServer = nil
 
-        captureState.cancelRecording()
+        sampleStore.cancel()
         audioEngine.inputNode.removeTap(onBus: 0)
         if audioEngine.isRunning {
             audioEngine.stop()
@@ -92,6 +106,7 @@ final class BackgroundDictationSession: ObservableObject {
         recordingStartedAt = nil
         PrivatePasteboardIPC.clear()
         DarwinNotify.post(DarwinNotify.evtStateChanged)
+        print("[WhisperBG] Disarmed background session.")
     }
 
     private func startArmedEngine() {
@@ -115,29 +130,23 @@ final class BackgroundDictationSession: ObservableObject {
             return
         }
 
-        guard let targetFormat = AVAudioFormat(
-            commonFormat: .pcmFormatFloat32,
-            sampleRate: 16000,
-            channels: 1,
-            interleaved: false
-        ), let converter = AVAudioConverter(from: hwFormat, to: targetFormat) else {
-            errorMessage = "Could not initialize audio format converter."
-            return
-        }
+        let store = sampleStore
+        let hwRate = hwFormat.sampleRate
 
-        let stateBox = captureState
         inputNode.removeTap(onBus: 0)
         inputNode.installTap(onBus: 0, bufferSize: 2048, format: hwFormat) { [weak self] buffer, _ in
-            guard stateBox.isCapturing else { return }
+            guard store.isCapturing else { return }
 
-            let level = Self.computeNormalizedRMS(buffer: buffer)
-            stateBox.write(inputBuffer: buffer, converter: converter, targetFormat: targetFormat)
+            let (db, normalizedLevel) = Self.measureAudio(buffer: buffer)
+            store.append(buffer: buffer, sourceSampleRate: hwRate)
 
             let now = CACurrentMediaTime()
             Task { @MainActor [weak self] in
                 guard let self, self.phase == .recording else { return }
-                self.liveLevel = CGFloat(level)
-                if now - self.lastLevelPublishTime >= 0.10 {
+                self.liveLevel = CGFloat(normalizedLevel)
+                self.processVAD(db: db)
+
+                if now - self.lastLevelPublishTime >= 0.12 {
                     self.lastLevelPublishTime = now
                     PrivatePasteboardIPC.writeState(self.makeIPCResponse())
                 }
@@ -158,13 +167,74 @@ final class BackgroundDictationSession: ObservableObject {
         lastActivityAt = Date()
         phase = .armed
         publishState()
+        print("[WhisperBG] Armed background audio engine (\(Int(hwRate)) Hz) + loopback IPC on 127.0.0.1:\(LoopbackIPCConfig.port).")
 
-        // Pre-warm WhisperKit Core ML model in background so first in-place dictation is snappy.
         Task {
             await whisperEngine.loadSelectedModelIfNeeded()
         }
 
         startHeartbeatTimer()
+    }
+
+    // MARK: - Smart End-of-Speech Voice Activity Detection (Auto-Stop)
+
+    private func resetVAD() {
+        speechDetected = false
+        consecutiveSpeechChunks = 0
+        lastSpeechAt = nil
+        noiseFloorDb = -48.0
+        calibrationSamples = 0
+    }
+
+    private func processVAD(db: Double) {
+        guard autoStopOnSilence, phase == .recording, let startedAt = recordingStartedAt else {
+            return
+        }
+        let now = Date()
+        let elapsed = now.timeIntervalSince(startedAt)
+
+        // Calibrate ambient noise floor over the initial ~0.25s (first 6 chunks)
+        if calibrationSamples < 6 && !speechDetected {
+            if calibrationSamples == 0 {
+                noiseFloorDb = min(-32.0, db)
+            } else {
+                noiseFloorDb = noiseFloorDb * 0.7 + min(-32.0, db) * 0.3
+            }
+            calibrationSamples += 1
+        }
+
+        // Speech threshold: at least 9 dB above ambient noise floor and >= -38 dB
+        let speechThreshold = max(-38.0, min(-22.0, noiseFloorDb + 9.0))
+
+        if db >= speechThreshold {
+            consecutiveSpeechChunks += 1
+            if consecutiveSpeechChunks >= 2 {
+                if !speechDetected {
+                    speechDetected = true
+                    print("[WhisperBG] Speech started (db=\(String(format: "%.1f", db)), floor=\(String(format: "%.1f", noiseFloorDb))).")
+                }
+                lastSpeechAt = now
+            }
+        } else {
+            consecutiveSpeechChunks = 0
+            // Slowly track lower noise floor while waiting for user to start speaking
+            if !speechDetected && db < noiseFloorDb {
+                noiseFloorDb = noiseFloorDb * 0.9 + db * 0.1
+            }
+        }
+
+        if speechDetected, let lastSpeech = lastSpeechAt {
+            let silenceDuration = now.timeIntervalSince(lastSpeech)
+            if silenceDuration >= autoStopPauseSeconds {
+                print("[WhisperBG] Auto-stopping after \(String(format: "%.2f", silenceDuration))s of silence.")
+                finishBackgroundCaptureAndTranscribe()
+                return
+            }
+        } else if !speechDetected && elapsed >= 6.5 {
+            // No speech at all for 6.5s -> cancel cleanly instead of hanging forever
+            print("[WhisperBG] No speech detected for 6.5s — auto-cancelling.")
+            cancelBackgroundCapture()
+        }
     }
 
     private func publishState() {
@@ -293,47 +363,40 @@ final class BackgroundDictationSession: ObservableObject {
             try? audioEngine.start()
         }
 
-        let fileURL = FileManager.default.temporaryDirectory
-            .appendingPathComponent("whisper-inplace-\(UUID().uuidString).wav")
-
-        guard let targetFormat = AVAudioFormat(
-            commonFormat: .pcmFormatFloat32,
-            sampleRate: 16000,
-            channels: 1,
-            interleaved: false
-        ) else { return }
-
-        do {
-            try captureState.startRecording(to: fileURL, format: targetFormat)
-            lastActivityAt = Date()
-            recordingStartedAt = Date()
-            errorMessage = nil
-            phase = .recording
-            publishState()
-        } catch {
-            errorMessage = "Capture start failed: \(error.localizedDescription)"
-            publishState()
-        }
+        resetVAD()
+        sampleStore.start()
+        lastActivityAt = Date()
+        recordingStartedAt = Date()
+        errorMessage = nil
+        phase = .recording
+        publishState()
+        print("[WhisperBG] Recording started.")
     }
 
     private func cancelBackgroundCapture() {
         guard phase == .recording else { return }
-        captureState.cancelRecording()
+        sampleStore.cancel()
+        resetVAD()
         recordingStartedAt = nil
         liveLevel = 0.08
         lastActivityAt = Date()
         phase = .armed
         publishState()
+        print("[WhisperBG] Recording cancelled.")
     }
 
     private func finishBackgroundCaptureAndTranscribe() {
         guard phase == .recording else { return }
         let duration = Date().timeIntervalSince(recordingStartedAt ?? Date())
+        let samples = sampleStore.finish()
+        resetVAD()
         recordingStartedAt = nil
         liveLevel = 0.08
         lastActivityAt = Date()
 
-        guard let capturedURL = captureState.finishRecording() else {
+        print("[WhisperBG] Recording stopped (\(String(format: "%.2f", duration))s, \(samples.count) 16kHz samples).")
+
+        guard samples.count >= 2400 else {
             phase = .armed
             publishState()
             return
@@ -344,18 +407,20 @@ final class BackgroundDictationSession: ObservableObject {
 
         Task {
             let text = await whisperEngine.transcribe(
-                audioURL: capturedURL,
+                audioArray: samples,
                 duration: duration,
                 publishToKeyboard: false
             )
-            try? FileManager.default.removeItem(at: capturedURL)
             lastActivityAt = Date()
 
             if let text, !text.isEmpty {
+                print("[WhisperBG] Transcribed: \"\(text)\"")
                 pendingId = UUID().uuidString
                 pendingTranscript = text
                 lastTranscript = text
                 SharedBridge.publishTranscriptForKeyboard(text, alsoCopyToClipboard: false)
+            } else {
+                print("[WhisperBG] Empty transcription result (error=\(whisperEngine.errorMessage ?? "none")).")
             }
 
             if phase == .transcribing {
@@ -385,9 +450,9 @@ final class BackgroundDictationSession: ObservableObject {
         }
     }
 
-    nonisolated private static func computeNormalizedRMS(buffer: AVAudioPCMBuffer) -> Double {
+    nonisolated private static func measureAudio(buffer: AVAudioPCMBuffer) -> (db: Double, normalized: Double) {
         guard let channelData = buffer.floatChannelData?[0], buffer.frameLength > 0 else {
-            return 0.08
+            return (-60.0, 0.08)
         }
         let count = Int(buffer.frameLength)
         var sum: Float = 0
@@ -399,16 +464,17 @@ final class BackgroundDictationSession: ObservableObject {
         let db = 20.0 * log10(max(Double(rms), 1e-6))
         let clamped = max(-52.0, min(-4.0, db))
         let norm = (clamped + 52.0) / 48.0
-        return max(0.08, min(1.0, pow(norm, 1.25)))
+        return (db, max(0.08, min(1.0, pow(norm, 1.25))))
     }
 }
 
-/// Thread-safe audio file writer used by the AVAudioEngine input tap.
-private final class CaptureBufferState: @unchecked Sendable {
+/// Thread-safe in-memory 16 kHz mono Float32 resampler & buffer (zero disk I/O, zero AVAudioConverter state bugs).
+private final class InMemoryAudioCapture: @unchecked Sendable {
     private let lock = NSLock()
     private var capturing = false
-    private var audioFile: AVAudioFile?
-    private var currentURL: URL?
+    private var samples16k: [Float] = []
+    private let targetRate: Double = 16000.0
+    private let maxSamples = 16000 * 120 // Cap at 2 minutes per single dictation (~7.6 MB)
 
     var isCapturing: Bool {
         lock.lock()
@@ -417,70 +483,57 @@ private final class CaptureBufferState: @unchecked Sendable {
         return v
     }
 
-    func startRecording(to url: URL, format: AVAudioFormat) throws {
-        let file = try AVAudioFile(
-            forWriting: url,
-            settings: format.settings,
-            commonFormat: .pcmFormatFloat32,
-            interleaved: false
-        )
+    func start() {
         lock.lock()
-        self.audioFile = file
-        self.currentURL = url
-        self.capturing = true
+        samples16k.removeAll(keepingCapacity: true)
+        samples16k.reserveCapacity(16000 * 10)
+        capturing = true
         lock.unlock()
     }
 
-    func write(inputBuffer: AVAudioPCMBuffer, converter: AVAudioConverter, targetFormat: AVAudioFormat) {
-        lock.lock()
-        guard capturing, let file = audioFile else {
-            lock.unlock()
+    func append(buffer: AVAudioPCMBuffer, sourceSampleRate: Double) {
+        guard let channelData = buffer.floatChannelData?[0], buffer.frameLength > 0, sourceSampleRate > 0 else {
             return
         }
+        let frameCount = Int(buffer.frameLength)
+        let ratio = sourceSampleRate / targetRate
+        let outCount = max(1, Int(Double(frameCount) / ratio))
 
-        let ratio = targetFormat.sampleRate / inputBuffer.format.sampleRate
-        let outFrames = AVAudioFrameCount(Double(inputBuffer.frameLength) * ratio) + 64
-        guard let converted = AVAudioPCMBuffer(pcmFormat: targetFormat, frameCapacity: outFrames) else {
-            lock.unlock()
-            return
-        }
-
-        var error: NSError?
-        var provided = false
-        let status = converter.convert(to: converted, error: &error) { _, outStatus in
-            if provided {
-                outStatus.pointee = .noDataNow
-                return nil
+        var chunk = [Float](repeating: 0, count: outCount)
+        if abs(ratio - 1.0) < 0.001 {
+            for i in 0..<outCount {
+                chunk[i] = channelData[i]
             }
-            provided = true
-            return inputBuffer
+        } else {
+            for i in 0..<outCount {
+                let srcPos = Double(i) * ratio
+                let idx0 = min(frameCount - 1, Int(srcPos))
+                let idx1 = min(frameCount - 1, idx0 + 1)
+                let frac = Float(srcPos - Double(idx0))
+                chunk[i] = channelData[idx0] * (1.0 - frac) + channelData[idx1] * frac
+            }
         }
 
-        if status != .error && converted.frameLength > 0 {
-            try? file.write(from: converted)
+        lock.lock()
+        if capturing && samples16k.count < maxSamples {
+            samples16k.append(contentsOf: chunk)
         }
         lock.unlock()
     }
 
-    func finishRecording() -> URL? {
+    func finish() -> [Float] {
         lock.lock()
         capturing = false
-        let url = currentURL
-        audioFile = nil
-        currentURL = nil
+        let out = samples16k
+        samples16k.removeAll(keepingCapacity: false)
         lock.unlock()
-        return url
+        return out
     }
 
-    func cancelRecording() {
+    func cancel() {
         lock.lock()
         capturing = false
-        let url = currentURL
-        audioFile = nil
-        currentURL = nil
+        samples16k.removeAll(keepingCapacity: false)
         lock.unlock()
-        if let url {
-            try? FileManager.default.removeItem(at: url)
-        }
     }
 }

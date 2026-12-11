@@ -109,10 +109,10 @@ struct CatppuccinKeyboardView: View {
                             .foregroundStyle(palette.crust.opacity(0.85))
 
                         HStack(spacing: 4) {
-                            Image(systemName: "stop.circle.fill")
-                                .font(.system(size: 16))
-                            Text("Insert")
-                                .font(.system(size: 13, weight: .bold, design: .rounded))
+                            Image(systemName: "waveform")
+                                .font(.system(size: 13, weight: .bold))
+                            Text("Listening…")
+                                .font(.system(size: 12.5, weight: .bold, design: .rounded))
                         }
                         .foregroundStyle(palette.crust)
                     }

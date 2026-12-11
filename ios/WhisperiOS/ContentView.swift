@@ -140,6 +140,34 @@ struct ContentView: View {
             }
 
             if bgSession.isArmedOrActive {
+                Toggle(isOn: $bgSession.autoStopOnSilence) {
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text("Auto-stop when done talking")
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(palette.text)
+                        Text("Hands-free: stops & inserts automatically after you pause.")
+                            .font(.caption2)
+                            .foregroundStyle(palette.subtext0)
+                    }
+                }
+                .tint(palette.mauve)
+
+                if bgSession.autoStopOnSilence {
+                    HStack {
+                        Text("Pause delay")
+                            .font(.caption)
+                            .foregroundStyle(palette.subtext0)
+                        Spacer()
+                        Picker("Pause delay", selection: $bgSession.autoStopPauseSeconds) {
+                            Text("1.0s").tag(1.0)
+                            Text("1.4s").tag(1.4)
+                            Text("2.0s").tag(2.0)
+                        }
+                        .pickerStyle(.segmented)
+                        .frame(width: 190)
+                    }
+                }
+
                 HStack {
                     Text("Auto-sleep when idle")
                         .font(.caption)

@@ -107,17 +107,11 @@ final class WhisperKitEngine: ObservableObject {
     func transcribe(audioURL: URL, duration: Double, publishToKeyboard: Bool) async -> String? {
         errorMessage = nil
         await loadSelectedModelIfNeeded()
-
-        guard let pipe else {
-            return nil
-        }
+        guard let pipe else { return nil }
 
         isTranscribing = true
         statusMessage = "Transcribing on Apple Neural Engine…"
-
-        defer {
-            isTranscribing = false
-        }
+        defer { isTranscribing = false }
 
         do {
             let options = DecodingOptions(
@@ -125,40 +119,85 @@ final class WhisperKitEngine: ObservableObject {
                 language: selectedLanguage == "auto" ? nil : selectedLanguage
             )
             let results = try await pipe.transcribe(audioPath: audioURL.path, decodeOptions: options)
-            let merged = results
-                .map(\.text)
-                .joined(separator: " ")
-                .trimmingCharacters(in: .whitespacesAndNewlines)
-
-            guard !merged.isEmpty else {
-                statusMessage = "No speech detected"
-                return nil
-            }
-
-            let detectedLang = results.first?.language ?? (selectedLanguage == "auto" ? "en" : selectedLanguage)
-            let item = SavedTranscript(
-                id: UUID().uuidString,
-                text: merged,
-                model: displayName(for: selectedModel),
-                language: detectedLang.uppercased(),
-                duration: duration,
-                createdAt: Date()
-            )
-            lastTranscript = item
-            history.insert(item, at: 0)
-            SharedBridge.saveHistory(history)
-
-            if publishToKeyboard {
-                SharedBridge.publishTranscriptForKeyboard(merged, alsoCopyToClipboard: true)
-            }
-
-            statusMessage = "Ready on-device"
-            return merged
+            return finalizeTranscription(results: results, duration: duration, publishToKeyboard: publishToKeyboard)
         } catch {
             errorMessage = "Transcription error: \(error.localizedDescription)"
             statusMessage = "Transcription failed"
+            print("[WhisperKit] audioPath transcribe error: \(error)")
             return nil
         }
+    }
+
+    /// Direct in-memory 16 kHz mono Float32 transcription — avoids temp WAV I/O issues in background mode.
+    func transcribe(audioArray: [Float], duration: Double, publishToKeyboard: Bool) async -> String? {
+        guard audioArray.count >= 1600 else {
+            statusMessage = "Audio too short"
+            return nil
+        }
+        errorMessage = nil
+        await loadSelectedModelIfNeeded()
+        guard let pipe else { return nil }
+
+        isTranscribing = true
+        statusMessage = "Transcribing on Apple Neural Engine…"
+        defer { isTranscribing = false }
+
+        do {
+            let options = DecodingOptions(
+                task: .transcribe,
+                language: selectedLanguage == "auto" ? nil : selectedLanguage
+            )
+            let results = try await pipe.transcribe(audioArray: audioArray, decodeOptions: options)
+            return finalizeTranscription(results: results, duration: duration, publishToKeyboard: publishToKeyboard)
+        } catch {
+            errorMessage = "Transcription error: \(error.localizedDescription)"
+            statusMessage = "Transcription failed"
+            print("[WhisperKit] audioArray transcribe error: \(error)")
+            return nil
+        }
+    }
+
+    private func finalizeTranscription(
+        results: [TranscriptionResult],
+        duration: Double,
+        publishToKeyboard: Bool
+    ) -> String? {
+        let raw = results
+            .map(\.text)
+            .joined(separator: " ")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+
+        // Strip common Whisper silence markers
+        let cleaned = raw
+            .replacingOccurrences(of: "[BLANK_AUDIO]", with: "", options: .caseInsensitive)
+            .replacingOccurrences(of: "[SILENCE]", with: "", options: .caseInsensitive)
+            .replacingOccurrences(of: "(silence)", with: "", options: .caseInsensitive)
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+
+        guard !cleaned.isEmpty else {
+            statusMessage = "No speech detected"
+            return nil
+        }
+
+        let detectedLang = results.first?.language ?? (selectedLanguage == "auto" ? "en" : selectedLanguage)
+        let item = SavedTranscript(
+            id: UUID().uuidString,
+            text: cleaned,
+            model: displayName(for: selectedModel),
+            language: detectedLang.uppercased(),
+            duration: duration,
+            createdAt: Date()
+        )
+        lastTranscript = item
+        history.insert(item, at: 0)
+        SharedBridge.saveHistory(history)
+
+        if publishToKeyboard {
+            SharedBridge.publishTranscriptForKeyboard(cleaned, alsoCopyToClipboard: false)
+        }
+
+        statusMessage = "Ready on-device"
+        return cleaned
     }
 
     func displayName(for modelId: String) -> String {

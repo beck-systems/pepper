@@ -36,6 +36,8 @@ enum SharedBridge {
         static let selectedModel = "whisper.selectedModel"
         static let selectedLanguage = "whisper.selectedLanguage"
         static let idleTimeoutMinutes = "whisper.bg.idleTimeoutMinutes"
+        static let autoStopOnSilence = "whisper.bg.autoStopOnSilence"
+        static let autoStopPauseSeconds = "whisper.bg.autoStopPauseSeconds"
     }
 
     static var defaults: UserDefaults { .standard }
@@ -97,5 +99,25 @@ enum SharedBridge {
 
     static func saveIdleTimeoutMinutes(_ minutes: Int) {
         defaults.set(minutes, forKey: Keys.idleTimeoutMinutes)
+    }
+
+    static func loadAutoStopOnSilence() -> Bool {
+        if defaults.object(forKey: Keys.autoStopOnSilence) == nil {
+            return true
+        }
+        return defaults.bool(forKey: Keys.autoStopOnSilence)
+    }
+
+    static func saveAutoStopOnSilence(_ enabled: Bool) {
+        defaults.set(enabled, forKey: Keys.autoStopOnSilence)
+    }
+
+    static func loadAutoStopPauseSeconds() -> Double {
+        let v = defaults.double(forKey: Keys.autoStopPauseSeconds)
+        return v > 0 ? v : 1.4
+    }
+
+    static func saveAutoStopPauseSeconds(_ seconds: Double) {
+        defaults.set(seconds, forKey: Keys.autoStopPauseSeconds)
     }
 }
