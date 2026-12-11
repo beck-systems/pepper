@@ -70,6 +70,16 @@ This creates a local Python `.venv`, installs `openai-whisper` + bundled FFmpeg 
 
 ---
 
+## iPhone App + Custom Keyboard (`ios/`)
+
+This repository also includes a native **iOS 17+ SwiftUI app + Custom Keyboard Extension** in [`ios/WhisperiOS.xcodeproj`](ios/README.md) powered by [WhisperKit](https://github.com/argmaxinc/WhisperKit) (on-device Apple Neural Engine / Core ML) and styled with the same 4 **Catppuccin** flavors:
+
+- **Main App (`WhisperiOS`):** Records and transcribes locally on your iPhone's Neural Engine (`tiny`, `base`, `small`, `large-v3 turbo`), with live waveform visualization, history, and keyboard setup playground.
+- **Custom Keyboard (`WhisperKeyboard`):** Switch via the 🌐 Globe key in any iPhone app for a Catppuccin dictation bar with one-tap **Dictate with Whisper**, automatic transcript insertion, **Undo**, **Insert Last**, quick punctuation, Space, Backspace, and Return.
+- **Deploy to your iPhone:** Open `ios/WhisperiOS.xcodeproj` in Xcode, select your Apple ID under **Signing & Capabilities** for both targets, connect your iPhone, and press `⌘R`. See [`ios/README.md`](ios/README.md) for full setup instructions.
+
+---
+
 ## Architecture
 
 ```text

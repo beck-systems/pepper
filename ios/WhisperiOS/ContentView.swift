@@ -1,0 +1,502 @@
+import SwiftUI
+import UIKit
+
+enum IOSTab: String, CaseIterable, Identifiable {
+    case dictate = "Dictate"
+    case keyboard = "Keyboard"
+    case history = "History"
+    case models = "Models"
+
+    var id: String { rawValue }
+    var icon: String {
+        switch self {
+        case .dictate: return "waveform.badge.mic"
+        case .keyboard: return "keyboard"
+        case .history: return "clock.arrow.circlepath"
+        case .models: return "cpu"
+        }
+    }
+}
+
+struct ContentView: View {
+    @ObservedObject var theme: ThemeStore
+    @ObservedObject var engine: WhisperKitEngine
+    @ObservedObject var recorder: IOSAudioRecorder
+    @Binding var launchedFromKeyboard: Bool
+
+    @State private var selectedTab: IOSTab = .dictate
+    @State private var showReturnBanner: Bool = false
+    @State private var keyboardTestText: String = ""
+    @State private var copiedFeedback: Bool = false
+
+    private var palette: CatppuccinPalette { theme.palette }
+
+    var body: some View {
+        TabView(selection: $selectedTab) {
+            dictateTab
+                .tabItem { Label(IOSTab.dictate.rawValue, systemImage: IOSTab.dictate.icon) }
+                .tag(IOSTab.dictate)
+
+            keyboardSetupTab
+                .tabItem { Label(IOSTab.keyboard.rawValue, systemImage: IOSTab.keyboard.icon) }
+                .tag(IOSTab.keyboard)
+
+            historyTab
+                .tabItem { Label(IOSTab.history.rawValue, systemImage: IOSTab.history.icon) }
+                .tag(IOSTab.history)
+
+            modelsTab
+                .tabItem { Label(IOSTab.models.rawValue, systemImage: IOSTab.models.icon) }
+                .tag(IOSTab.models)
+        }
+        .tint(palette.mauve)
+        .onChange(of: launchedFromKeyboard) { _, triggered in
+            if triggered {
+                selectedTab = .dictate
+                showReturnBanner = false
+            }
+        }
+    }
+
+    // MARK: - Dictate Tab
+
+    private var dictateTab: some View {
+        NavigationStack {
+            ScrollView {
+                VStack(spacing: 18) {
+                    if showReturnBanner {
+                        HStack(spacing: 10) {
+                            Image(systemName: "checkmark.circle.fill")
+                                .font(.title3)
+                                .foregroundStyle(palette.green)
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text("Ready for your Keyboard!")
+                                    .font(.subheadline.weight(.semibold))
+                                    .foregroundStyle(palette.text)
+                                Text("Tap the top-left Back button to return — your text will insert automatically (and is copied to clipboard).")
+                                    .font(.caption)
+                                    .foregroundStyle(palette.subtext0)
+                            }
+                            Spacer()
+                        }
+                        .padding(14)
+                        .background(palette.green.opacity(0.14), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                        .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(palette.green.opacity(0.45), lineWidth: 1))
+                    }
+
+                    // Status Pill Row
+                    HStack(spacing: 8) {
+                        HStack(spacing: 6) {
+                            Circle()
+                                .fill(engine.isModelLoaded ? palette.green : palette.peach)
+                                .frame(width: 8, height: 8)
+                            Text(engine.statusMessage)
+                                .font(.caption.weight(.medium))
+                                .foregroundStyle(palette.subtext1)
+                                .lineLimit(1)
+                        }
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 6)
+                        .background(palette.mantle, in: Capsule())
+                        .overlay(Capsule().strokeBorder(palette.surface0, lineWidth: 1))
+
+                        Spacer()
+
+                        Text(engine.displayName(for: engine.selectedModel))
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(palette.mauve)
+                            .padding(.horizontal, 10)
+                            .padding(.vertical, 6)
+                            .background(palette.mauve.opacity(0.14), in: Capsule())
+                    }
+
+                    // Hero Recorder Card
+                    VStack(spacing: 20) {
+                        // Waveform
+                        HStack(alignment: .center, spacing: 4) {
+                            ForEach(Array(recorder.levels.enumerated()), id: \.offset) { idx, level in
+                                let barColor = recorder.isRecording
+                                    ? (idx % 3 == 0 ? palette.red : (idx % 3 == 1 ? palette.pink : palette.mauve))
+                                    : palette.surface1
+                                Capsule()
+                                    .fill(barColor)
+                                    .frame(width: 5, height: max(8, level * 54))
+                                    .animation(.easeOut(duration: 0.07), value: level)
+                            }
+                        }
+                        .frame(height: 58)
+
+                        Text(formatTimer(recorder.elapsedTime))
+                            .font(.system(size: 30, weight: .semibold, design: .monospaced))
+                            .foregroundStyle(recorder.isRecording ? palette.text : palette.subtext0)
+
+                        // Big Circular Record / Stop CTA
+                        Button(action: toggleRecord) {
+                            ZStack {
+                                Circle()
+                                    .fill(
+                                        recorder.isRecording
+                                            ? AnyShapeStyle(palette.recordGradient)
+                                            : AnyShapeStyle(palette.ctaGradient)
+                                    )
+                                    .frame(width: 84, height: 84)
+                                    .shadow(color: (recorder.isRecording ? palette.red : palette.mauve).opacity(0.45), radius: 16, y: 6)
+
+                                if engine.isTranscribing || engine.isLoadingModel {
+                                    ProgressView()
+                                        .tint(palette.crust)
+                                        .scaleEffect(1.3)
+                                } else {
+                                    Image(systemName: recorder.isRecording ? "stop.fill" : "mic.fill")
+                                        .font(.system(size: 32, weight: .bold))
+                                        .foregroundStyle(palette.crust)
+                                }
+                            }
+                        }
+                        .disabled(engine.isTranscribing || engine.isLoadingModel)
+
+                        Text(
+                            recorder.isRecording
+                                ? "Tap to stop & transcribe on Neural Engine"
+                                : (launchedFromKeyboard ? "Dictating for Keyboard" : "Tap microphone to dictate locally")
+                        )
+                        .font(.footnote)
+                        .foregroundStyle(palette.subtext0)
+
+                        if let err = recorder.permissionError ?? engine.errorMessage {
+                            Text(err)
+                                .font(.caption)
+                                .foregroundStyle(palette.red)
+                                .multilineTextAlignment(.center)
+                        }
+                    }
+                    .padding(24)
+                    .frame(maxWidth: .infinity)
+                    .background(palette.mantle, in: RoundedRectangle(cornerRadius: 22, style: .continuous))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 22, style: .continuous)
+                            .strokeBorder(recorder.isRecording ? palette.red.opacity(0.65) : palette.surface0, lineWidth: 1.2)
+                    )
+
+                    // Latest Transcript Card
+                    if let latest = engine.lastTranscript {
+                        VStack(alignment: .leading, spacing: 12) {
+                            HStack {
+                                Label("Latest Transcript", systemImage: "text.quote")
+                                    .font(.caption.weight(.bold))
+                                    .foregroundStyle(palette.lavender)
+                                Spacer()
+                                Button {
+                                    UIPasteboard.general.string = latest.text
+                                    copiedFeedback = true
+                                    DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) {
+                                        copiedFeedback = false
+                                    }
+                                } label: {
+                                    Label(copiedFeedback ? "Copied" : "Copy", systemImage: copiedFeedback ? "checkmark" : "doc.on.doc")
+                                        .font(.caption.weight(.semibold))
+                                        .foregroundStyle(copiedFeedback ? palette.green : palette.mauve)
+                                        .padding(.horizontal, 10)
+                                        .padding(.vertical, 5)
+                                        .background(palette.surface0, in: Capsule())
+                                }
+                            }
+
+                            Text(latest.text)
+                                .font(.body)
+                                .foregroundStyle(palette.text)
+                                .textSelection(.enabled)
+
+                            HStack(spacing: 8) {
+                                pill(latest.model, tint: palette.mauve)
+                                pill(latest.language, tint: palette.sapphire)
+                                pill("\(latest.wordCount) words", tint: palette.teal)
+                            }
+                        }
+                        .padding(18)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .background(palette.mantle, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+                        .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous).strokeBorder(palette.surface0, lineWidth: 1))
+                    }
+                }
+                .padding(18)
+            }
+            .background(palette.base.ignoresSafeArea())
+            .navigationTitle("Whisper")
+            .toolbar {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Menu {
+                        ForEach(CatppuccinFlavor.allCases) { flavor in
+                            Button {
+                                theme.flavor = flavor
+                            } label: {
+                                Label("Catppuccin \(flavor.displayName)", systemImage: theme.flavor == flavor ? "checkmark" : "paintpalette")
+                            }
+                        }
+                    } label: {
+                        Image(systemName: "paintpalette.fill")
+                            .foregroundStyle(palette.mauve)
+                    }
+                }
+            }
+        }
+    }
+
+    // MARK: - Keyboard Setup Tab
+
+    private var keyboardSetupTab: some View {
+        NavigationStack {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 16) {
+                    VStack(alignment: .leading, spacing: 12) {
+                        Label("Enable Whisper Keyboard on iPhone", systemImage: "keyboard.badge.ellipsis")
+                            .font(.headline)
+                            .foregroundStyle(palette.text)
+
+                        stepRow("1", "Open iPhone Settings → General → Keyboard → Keyboards", tint: palette.mauve)
+                        stepRow("2", "Tap Add New Keyboard… and select Whisper", tint: palette.sapphire)
+                        stepRow("3", "Tap Whisper → toggle Allow Full Access ON (enables deep-link + clipboard handoff)", tint: palette.teal)
+                        stepRow("4", "In any app, tap the 🌐 Globe key to switch to your Catppuccin Whisper keyboard", tint: palette.green)
+
+                        Button {
+                            if let url = URL(string: UIApplication.openSettingsURLString) {
+                                UIApplication.shared.open(url)
+                            }
+                        } label: {
+                            Label("Open iPhone Settings", systemImage: "gear")
+                                .font(.subheadline.weight(.semibold))
+                                .foregroundStyle(palette.crust)
+                                .frame(maxWidth: .infinity)
+                                .padding(.vertical, 12)
+                                .background(palette.ctaGradient, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                        }
+                        .padding(.top, 4)
+                    }
+                    .padding(18)
+                    .background(palette.mantle, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+                    .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous).strokeBorder(palette.surface0, lineWidth: 1))
+
+                    // Interactive Playground Box
+                    VStack(alignment: .leading, spacing: 10) {
+                        Label("Test Your Keyboard Here", systemImage: "sparkles")
+                            .font(.subheadline.weight(.semibold))
+                            .foregroundStyle(palette.lavender)
+                        Text("Tap below, switch to the Whisper keyboard with 🌐, and try dictating.")
+                            .font(.caption)
+                            .foregroundStyle(palette.subtext0)
+
+                        TextEditor(text: $keyboardTestText)
+                            .scrollContentBackground(.hidden)
+                            .foregroundStyle(palette.text)
+                            .frame(minHeight: 110)
+                            .padding(10)
+                            .background(palette.base, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                            .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(palette.surface1, lineWidth: 1))
+                    }
+                    .padding(18)
+                    .background(palette.mantle, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+                    .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous).strokeBorder(palette.surface0, lineWidth: 1))
+                }
+                .padding(18)
+            }
+            .background(palette.base.ignoresSafeArea())
+            .navigationTitle("Keyboard")
+        }
+    }
+
+    // MARK: - History Tab
+
+    private var historyTab: some View {
+        NavigationStack {
+            Group {
+                if engine.history.isEmpty {
+                    ContentUnavailableView(
+                        "No Transcripts Yet",
+                        systemImage: "waveform",
+                        description: Text("Your local Whisper dictations will appear here.")
+                    )
+                } else {
+                    ScrollView {
+                        LazyVStack(spacing: 12) {
+                            ForEach(engine.history) { item in
+                                VStack(alignment: .leading, spacing: 8) {
+                                    HStack {
+                                        Text(item.createdAt.formatted(date: .abbreviated, time: .shortened))
+                                            .font(.caption)
+                                            .foregroundStyle(palette.overlay1)
+                                        Spacer()
+                                        pill(item.model, tint: palette.mauve)
+                                        pill(item.language, tint: palette.sapphire)
+                                    }
+                                    Text(item.text)
+                                        .font(.subheadline)
+                                        .foregroundStyle(palette.text)
+                                    HStack {
+                                        Button {
+                                            SharedBridge.publishTranscriptForKeyboard(item.text)
+                                        } label: {
+                                            Label("Send to Keyboard & Copy", systemImage: "keyboard")
+                                                .font(.caption.weight(.semibold))
+                                                .foregroundStyle(palette.mauve)
+                                        }
+                                        Spacer()
+                                    }
+                                }
+                                .padding(14)
+                                .background(palette.mantle, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                                .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(palette.surface0, lineWidth: 1))
+                            }
+                        }
+                        .padding(18)
+                    }
+                }
+            }
+            .background(palette.base.ignoresSafeArea())
+            .navigationTitle("History")
+        }
+    }
+
+    // MARK: - Models & Theme Tab
+
+    private var modelsTab: some View {
+        NavigationStack {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 14) {
+                    Text("CORE ML WHISPER MODELS (NEURAL ENGINE)")
+                        .font(.caption2.weight(.bold))
+                        .foregroundStyle(palette.overlay1)
+
+                    ForEach(IOSWhisperModel.catalog) { model in
+                        let isSelected = engine.selectedModel == model.id
+                        VStack(alignment: .leading, spacing: 10) {
+                            HStack {
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text("\(model.label)  ·  \(model.size)")
+                                        .font(.headline)
+                                        .foregroundStyle(palette.text)
+                                    Text(model.note)
+                                        .font(.caption)
+                                        .foregroundStyle(palette.subtext0)
+                                }
+                                Spacer()
+                                if isSelected && engine.loadedModelName == model.id {
+                                    pill("Loaded", tint: palette.green)
+                                }
+                            }
+
+                            Button {
+                                engine.selectedModel = model.id
+                                Task { await engine.loadModel(model.id) }
+                            } label: {
+                                Text(isSelected ? "Active Model" : "Download & Use \(model.label)")
+                                    .font(.subheadline.weight(.semibold))
+                                    .foregroundStyle(isSelected ? palette.crust : palette.text)
+                                    .frame(maxWidth: .infinity)
+                                    .padding(.vertical, 9)
+                                    .background(
+                                        isSelected ? AnyShapeStyle(palette.ctaGradient) : AnyShapeStyle(palette.surface0),
+                                        in: RoundedRectangle(cornerRadius: 10, style: .continuous)
+                                    )
+                            }
+                            .disabled(engine.isLoadingModel)
+                        }
+                        .padding(16)
+                        .background(palette.mantle, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 16, style: .continuous)
+                                .strokeBorder(isSelected ? palette.mauve : palette.surface0, lineWidth: 1.2)
+                        )
+                    }
+
+                    // Catppuccin Theme Selector
+                    VStack(alignment: .leading, spacing: 10) {
+                        Text("CATPPUCCIN THEME")
+                            .font(.caption2.weight(.bold))
+                            .foregroundStyle(palette.overlay1)
+
+                        HStack(spacing: 10) {
+                            ForEach(CatppuccinFlavor.allCases) { flavor in
+                                let active = theme.flavor == flavor
+                                Button {
+                                    theme.flavor = flavor
+                                } label: {
+                                    VStack(spacing: 6) {
+                                        Circle()
+                                            .fill(flavor.palette.base)
+                                            .frame(width: 34, height: 34)
+                                            .overlay(Circle().strokeBorder(active ? palette.mauve : flavor.palette.surface1, lineWidth: active ? 2.5 : 1))
+                                            .overlay(Circle().fill(flavor.palette.mauve).frame(width: 12, height: 12))
+                                        Text(flavor.displayName)
+                                            .font(.caption2.weight(active ? .bold : .medium))
+                                            .foregroundStyle(active ? palette.mauve : palette.subtext0)
+                                    }
+                                    .frame(maxWidth: .infinity)
+                                    .padding(.vertical, 10)
+                                    .background(palette.mantle, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                                    .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(active ? palette.mauve : palette.surface0, lineWidth: 1))
+                                }
+                            }
+                        }
+                    }
+                    .padding(.top, 8)
+                }
+                .padding(18)
+            }
+            .background(palette.base.ignoresSafeArea())
+            .navigationTitle("Models")
+        }
+    }
+
+    // MARK: - Helpers
+
+    private func toggleRecord() {
+        if recorder.isRecording {
+            guard let captured = recorder.stopRecording() else { return }
+            Task {
+                let text = await engine.transcribe(
+                    audioURL: captured.url,
+                    duration: captured.duration,
+                    publishToKeyboard: true
+                )
+                try? FileManager.default.removeItem(at: captured.url)
+                if text != nil {
+                    showReturnBanner = true
+                    launchedFromKeyboard = false
+                }
+            }
+        } else {
+            showReturnBanner = false
+            recorder.startRecording()
+        }
+    }
+
+    private func stepRow(_ num: String, _ text: String, tint: Color) -> some View {
+        HStack(alignment: .top, spacing: 10) {
+            Text(num)
+                .font(.caption.weight(.bold))
+                .foregroundStyle(palette.crust)
+                .frame(width: 22, height: 22)
+                .background(tint, in: Circle())
+            Text(text)
+                .font(.subheadline)
+                .foregroundStyle(palette.subtext1)
+        }
+    }
+
+    private func pill(_ text: String, tint: Color) -> some View {
+        Text(text)
+            .font(.caption2.weight(.semibold))
+            .foregroundStyle(tint)
+            .padding(.horizontal, 8)
+            .padding(.vertical, 4)
+            .background(tint.opacity(0.15), in: Capsule())
+    }
+
+    private func formatTimer(_ interval: TimeInterval) -> String {
+        let total = max(0, Int((interval * 10).rounded()))
+        let mins = total / 600
+        let secs = (total % 600) / 10
+        let tenths = total % 10
+        return String(format: "%02d:%02d.%d", mins, secs, tenths)
+    }
+}
