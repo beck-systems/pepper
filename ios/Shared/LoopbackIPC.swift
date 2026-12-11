@@ -7,6 +7,8 @@ struct LoopbackIPCResponse: Codable {
     let phase: String
     let level: Double
     let elapsed: Double
+    let sessionId: String?
+    let liveText: String?
     let pendingId: String?
     let pendingText: String?
     let lastText: String?

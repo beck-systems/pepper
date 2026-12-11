@@ -157,6 +157,30 @@ final class WhisperKitEngine: ObservableObject {
         }
     }
 
+    /// Fast partial decode for live streaming text into the keyboard while the user is still talking.
+    func transcribePartial(audioArray: [Float]) async -> String? {
+        guard audioArray.count >= 4800, let pipe else { return nil }
+        do {
+            let options = DecodingOptions(
+                task: .transcribe,
+                language: selectedLanguage == "auto" ? nil : selectedLanguage,
+                temperature: 0.0,
+                temperatureFallbackCount: 0,
+                usePrefillPrompt: true,
+                detectLanguage: selectedLanguage == "auto"
+            )
+            let results = try await pipe.transcribe(audioArray: audioArray, decodeOptions: options)
+            let raw = results
+                .map(\.text)
+                .joined(separator: " ")
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+            let cleaned = Self.cleanWhisperArtifacts(raw, stripTrailingEllipsis: true)
+            return cleaned.isEmpty ? nil : cleaned
+        } catch {
+            return nil
+        }
+    }
+
     private func finalizeTranscription(
         results: [TranscriptionResult],
         duration: Double,
@@ -167,12 +191,7 @@ final class WhisperKitEngine: ObservableObject {
             .joined(separator: " ")
             .trimmingCharacters(in: .whitespacesAndNewlines)
 
-        // Strip common Whisper silence markers
-        let cleaned = raw
-            .replacingOccurrences(of: "[BLANK_AUDIO]", with: "", options: .caseInsensitive)
-            .replacingOccurrences(of: "[SILENCE]", with: "", options: .caseInsensitive)
-            .replacingOccurrences(of: "(silence)", with: "", options: .caseInsensitive)
-            .trimmingCharacters(in: .whitespacesAndNewlines)
+        let cleaned = Self.cleanWhisperArtifacts(raw, stripTrailingEllipsis: false)
 
         guard !cleaned.isEmpty else {
             statusMessage = "No speech detected"
@@ -198,6 +217,24 @@ final class WhisperKitEngine: ObservableObject {
 
         statusMessage = "Ready on-device"
         return cleaned
+    }
+
+    private static func cleanWhisperArtifacts(_ raw: String, stripTrailingEllipsis: Bool) -> String {
+        let artifacts = [
+            "[BLANK_AUDIO]", "[SILENCE]", "(silence)", "[Music]", "(music)",
+            "[inaudible]", "(inaudible)", "[laughter]", "(laughter)", "[applause]",
+        ]
+        var s = raw
+        for token in artifacts {
+            s = s.replacingOccurrences(of: token, with: "", options: .caseInsensitive)
+        }
+        s = s.trimmingCharacters(in: .whitespacesAndNewlines)
+        if stripTrailingEllipsis {
+            while s.hasSuffix("...") {
+                s = String(s.dropLast(3)).trimmingCharacters(in: .whitespacesAndNewlines)
+            }
+        }
+        return s
     }
 
     func displayName(for modelId: String) -> String {

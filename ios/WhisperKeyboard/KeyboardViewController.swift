@@ -313,10 +313,13 @@ final class KeyboardViewController: UIInputViewController {
         return candidate
     }
 
-    // MARK: - Live Whisper Zero-Hop Sync & Metering (Private Pasteboard + Darwin + Loopback)
+    // MARK: - Live Whisper Zero-Hop Sync, Live Streaming & Metering
 
     private var pollInFlight = false
     private var lastConsumedPendingId: String? = nil
+    private var activeStreamingSessionId: String? = nil
+    private var streamedText: String = ""
+    private var needsLeadingSpaceForStream: Bool = false
 
     private func startPolling() {
         pollTimer?.invalidate()
@@ -377,36 +380,74 @@ final class KeyboardViewController: UIInputViewController {
         if phase == .recording {
             bridgeModel.waveformLevels.removeFirst()
             bridgeModel.waveformLevels.append(CGFloat(max(0.08, min(1.0, resp.level))))
+
+            // LIVE STREAMING: actively push partial Whisper text into the text window as the user talks!
+            if let sid = resp.sessionId, let live = resp.liveText, !live.isEmpty {
+                applyLiveStreamUpdate(sessionId: sid, liveText: live)
+            }
         }
 
         if let err = resp.error, !err.isEmpty, phase == .error {
             bridgeModel.statusBanner = err
         }
 
+        // AUTO-PUSH FINAL TRANSCRIPT (zero confirmation tap needed!)
         if let pid = resp.pendingId,
            pid != lastConsumedPendingId,
            let pending = resp.pendingText,
            !pending.isEmpty {
             lastConsumedPendingId = pid
-            applyIncomingTranscript(pending)
+            finalizeStreamOrInsert(sessionId: pid, finalText: pending)
             DarwinNotify.post(DarwinNotify.cmdConsumePending)
             if hasFullAccess {
                 LoopbackIPCClient.send("consume") { _ in }
             }
+        } else if phase == .armed && activeStreamingSessionId != nil && resp.pendingId == nil {
+            // Host returned to armed cleanly (e.g. short recording with empty final pass);
+            // keep any already-streamed words intact rather than deleting them!
+            activeStreamingSessionId = nil
+            streamedText = ""
+            needsLeadingSpaceForStream = false
         }
     }
 
-    private func applyIncomingTranscript(_ text: String) {
+    /// Computes minimal common-prefix edit so live text streams smoothly into the chat box without flicker.
+    private func applyLiveStreamUpdate(sessionId: String, liveText: String) {
         lastInsertedViaSwipe = false
         lastSwipedLength = 0
         bridgeModel.suggestions = []
 
-        let before = textDocumentProxy.documentContextBeforeInput ?? ""
-        let needsLeadingSpace = !before.isEmpty && !before.hasSuffix(" ") && !before.hasSuffix("\n")
-        textDocumentProxy.insertText(needsLeadingSpace ? " \(text)" : text)
+        if activeStreamingSessionId != sessionId {
+            activeStreamingSessionId = sessionId
+            streamedText = ""
+            let before = textDocumentProxy.documentContextBeforeInput ?? ""
+            needsLeadingSpaceForStream = !before.isEmpty && !before.hasSuffix(" ") && !before.hasSuffix("\n")
+        }
 
-        bridgeModel.lastInsertedText = text
-        bridgeModel.availableTranscript = text
+        let target = (needsLeadingSpaceForStream ? " " : "") + liveText
+        applyStreamDelta(from: streamedText, to: target)
+        streamedText = target
+    }
+
+    private func finalizeStreamOrInsert(sessionId: String, finalText: String) {
+        lastInsertedViaSwipe = false
+        lastSwipedLength = 0
+        bridgeModel.suggestions = []
+
+        if activeStreamingSessionId == sessionId {
+            let target = (needsLeadingSpaceForStream ? " " : "") + finalText
+            applyStreamDelta(from: streamedText, to: target)
+            activeStreamingSessionId = nil
+            streamedText = ""
+            needsLeadingSpaceForStream = false
+        } else {
+            let before = textDocumentProxy.documentContextBeforeInput ?? ""
+            let needsLeadingSpace = !before.isEmpty && !before.hasSuffix(" ") && !before.hasSuffix("\n")
+            textDocumentProxy.insertText(needsLeadingSpace ? " \(finalText)" : finalText)
+        }
+
+        bridgeModel.lastInsertedText = finalText
+        bridgeModel.availableTranscript = finalText
         bridgeModel.statusBanner = "Inserted ✓"
         updateAutoCapitalization()
         DispatchQueue.main.asyncAfter(deadline: .now() + 2.4) { [weak self] in
@@ -416,12 +457,43 @@ final class KeyboardViewController: UIInputViewController {
         }
     }
 
+    private func applyStreamDelta(from oldText: String, to newText: String) {
+        if oldText == newText { return }
+        let oldChars = Array(oldText)
+        let newChars = Array(newText)
+
+        var common = 0
+        let limit = min(oldChars.count, newChars.count)
+        while common < limit && oldChars[common] == newChars[common] {
+            common += 1
+        }
+
+        let toDelete = oldChars.count - common
+        if toDelete > 0 {
+            for _ in 0..<toDelete {
+                textDocumentProxy.deleteBackward()
+            }
+        }
+
+        if common < newChars.count {
+            let suffix = String(newChars[common...])
+            textDocumentProxy.insertText(suffix)
+        }
+    }
+
+    private func applyIncomingTranscript(_ text: String) {
+        finalizeStreamOrInsert(sessionId: UUID().uuidString, finalText: text)
+    }
+
     private func handlePrimaryMicTap() {
         haptic.impactOccurred()
 
         if bridgeModel.bgAlive {
             switch bridgeModel.bgPhase {
             case .armed:
+                activeStreamingSessionId = nil
+                streamedText = ""
+                needsLeadingSpaceForStream = false
                 bridgeModel.waveformLevels = Array(repeating: 0.12, count: 16)
                 bridgeModel.bgPhase = .recording
                 DarwinNotify.post(DarwinNotify.cmdStartRecording)
@@ -452,6 +524,15 @@ final class KeyboardViewController: UIInputViewController {
 
     private func handleCancelRecording() {
         guard bridgeModel.bgAlive && bridgeModel.bgPhase == .recording else { return }
+        // Cleanly remove any live-streamed draft text on explicit cancel.
+        if !streamedText.isEmpty {
+            for _ in 0..<streamedText.count {
+                textDocumentProxy.deleteBackward()
+            }
+        }
+        activeStreamingSessionId = nil
+        streamedText = ""
+        needsLeadingSpaceForStream = false
         bridgeModel.bgPhase = .armed
         bridgeModel.recordingElapsed = 0
         DarwinNotify.post(DarwinNotify.cmdCancelRecording)

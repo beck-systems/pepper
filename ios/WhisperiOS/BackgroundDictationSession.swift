@@ -3,8 +3,8 @@ import Foundation
 import SwiftUI
 
 /// Keeps a lightweight background audio session (`UIBackgroundModes: audio`) armed so
-/// WhisperKeyboard can dictate IN-PLACE with automatic end-of-speech silence detection (VAD)
-/// and zero app hopping — works on Free Apple IDs via 127.0.0.1 loopback + private pasteboard.
+/// WhisperKeyboard can stream live speech-to-text directly into your active text box as you talk,
+/// automatically stop when you finish talking (VAD), and push the final polished text with zero taps.
 @MainActor
 final class BackgroundDictationSession: ObservableObject {
     @Published var phase: BackgroundSessionPhase = .inactive
@@ -28,8 +28,16 @@ final class BackgroundDictationSession: ObservableObject {
     private var ipcServer: LoopbackIPCServer?
 
     private var heartbeatTimer: Timer?
+    private var streamingTimer: Timer?
     private var lastActivityAt: Date = Date()
     private var recordingStartedAt: Date?
+
+    // Live streaming & final transcript delivery
+    private var currentSessionId: String?
+    private var livePartialText: String?
+    private var lastPartialSampleCount: Int = 0
+    private var partialTask: Task<Void, Never>?
+
     private var pendingId: String?
     private var pendingTranscript: String?
     private var lastTranscript: String?
@@ -40,7 +48,7 @@ final class BackgroundDictationSession: ObservableObject {
     private var speechDetected = false
     private var consecutiveSpeechChunks = 0
     private var lastSpeechAt: Date?
-    private var noiseFloorDb: Double = -50.0
+    private var noiseFloorDb: Double = -48.0
     private var calibrationSamples = 0
 
     init(whisperEngine: WhisperKitEngine) {
@@ -90,6 +98,9 @@ final class BackgroundDictationSession: ObservableObject {
     func disarmSession() {
         heartbeatTimer?.invalidate()
         heartbeatTimer = nil
+        stopStreamingTimer()
+        partialTask?.cancel()
+        partialTask = nil
 
         ipcServer?.stop()
         ipcServer = nil
@@ -104,6 +115,8 @@ final class BackgroundDictationSession: ObservableObject {
         phase = .inactive
         liveLevel = 0.08
         recordingStartedAt = nil
+        currentSessionId = nil
+        livePartialText = nil
         PrivatePasteboardIPC.clear()
         DarwinNotify.post(DarwinNotify.evtStateChanged)
         print("[WhisperBG] Disarmed background session.")
@@ -176,13 +189,55 @@ final class BackgroundDictationSession: ObservableObject {
         startHeartbeatTimer()
     }
 
+    // MARK: - Live Partial Streaming Loop
+
+    private func startStreamingTimer() {
+        stopStreamingTimer()
+        streamingTimer = Timer.scheduledTimer(withTimeInterval: 0.90, repeats: true) { [weak self] _ in
+            Task { @MainActor [weak self] in
+                self?.triggerLivePartialDecodeIfNeeded()
+            }
+        }
+    }
+
+    private func stopStreamingTimer() {
+        streamingTimer?.invalidate()
+        streamingTimer = nil
+    }
+
+    private func triggerLivePartialDecodeIfNeeded() {
+        guard phase == .recording, partialTask == nil, speechDetected else { return }
+        let snapshot = sampleStore.snapshot()
+        // Wait until at least 0.45s of new audio has accumulated since the previous partial decode.
+        guard snapshot.count >= 6400, snapshot.count - lastPartialSampleCount >= 7200 else { return }
+
+        let sessionIdForPass = currentSessionId
+        lastPartialSampleCount = snapshot.count
+
+        partialTask = Task { [weak self] in
+            guard let self else { return }
+            let partial = await self.whisperEngine.transcribePartial(audioArray: snapshot)
+            guard !Task.isCancelled else {
+                self.partialTask = nil
+                return
+            }
+            if self.phase == .recording, self.currentSessionId == sessionIdForPass, let partial, !partial.isEmpty {
+                if partial != self.livePartialText {
+                    self.livePartialText = partial
+                    self.publishState()
+                }
+            }
+            self.partialTask = nil
+        }
+    }
+
     // MARK: - Smart End-of-Speech Voice Activity Detection (Auto-Stop)
 
     private func resetVAD() {
         speechDetected = false
         consecutiveSpeechChunks = 0
         lastSpeechAt = nil
-        noiseFloorDb = -48.0
+        noiseFloorDb = -46.0
         calibrationSamples = 0
     }
 
@@ -196,43 +251,44 @@ final class BackgroundDictationSession: ObservableObject {
         // Calibrate ambient noise floor over the initial ~0.25s (first 6 chunks)
         if calibrationSamples < 6 && !speechDetected {
             if calibrationSamples == 0 {
-                noiseFloorDb = min(-32.0, db)
+                noiseFloorDb = min(-30.0, db)
             } else {
-                noiseFloorDb = noiseFloorDb * 0.7 + min(-32.0, db) * 0.3
+                noiseFloorDb = noiseFloorDb * 0.65 + min(-30.0, db) * 0.35
             }
             calibrationSamples += 1
         }
 
-        // Speech threshold: at least 9 dB above ambient noise floor and >= -38 dB
-        let speechThreshold = max(-38.0, min(-22.0, noiseFloorDb + 9.0))
+        // Responsive speech threshold: 11 dB above ambient room noise (clamped between -34 dB and -18 dB)
+        // so AC/fan hum won't prevent auto-stop while normal speech triggers cleanly.
+        let speechThreshold = max(-34.0, min(-18.0, noiseFloorDb + 11.0))
 
         if db >= speechThreshold {
             consecutiveSpeechChunks += 1
             if consecutiveSpeechChunks >= 2 {
                 if !speechDetected {
                     speechDetected = true
-                    print("[WhisperBG] Speech started (db=\(String(format: "%.1f", db)), floor=\(String(format: "%.1f", noiseFloorDb))).")
+                    print("[WhisperBG] Speech started (db=\(String(format: "%.1f", db)), thresh=\(String(format: "%.1f", speechThreshold))).")
                 }
                 lastSpeechAt = now
             }
         } else {
             consecutiveSpeechChunks = 0
-            // Slowly track lower noise floor while waiting for user to start speaking
-            if !speechDetected && db < noiseFloorDb {
-                noiseFloorDb = noiseFloorDb * 0.9 + db * 0.1
+            // Gently adapt noise floor downward if room gets quieter
+            if db < noiseFloorDb {
+                noiseFloorDb = noiseFloorDb * 0.92 + db * 0.08
             }
         }
 
         if speechDetected, let lastSpeech = lastSpeechAt {
             let silenceDuration = now.timeIntervalSince(lastSpeech)
             if silenceDuration >= autoStopPauseSeconds {
-                print("[WhisperBG] Auto-stopping after \(String(format: "%.2f", silenceDuration))s of silence.")
+                print("[WhisperBG] Auto-stopping after \(String(format: "%.2f", silenceDuration))s pause.")
                 finishBackgroundCaptureAndTranscribe()
                 return
             }
-        } else if !speechDetected && elapsed >= 6.5 {
-            // No speech at all for 6.5s -> cancel cleanly instead of hanging forever
-            print("[WhisperBG] No speech detected for 6.5s — auto-cancelling.")
+        } else if !speechDetected && elapsed >= 20.0 {
+            // Generous 20s wait if user pauses to think before speaking; never cancels while talking.
+            print("[WhisperBG] No speech detected for 20s — returning to ready.")
             cancelBackgroundCapture()
         }
     }
@@ -275,6 +331,8 @@ final class BackgroundDictationSession: ObservableObject {
                             phase: BackgroundSessionPhase.inactive.rawValue,
                             level: 0.08,
                             elapsed: 0,
+                            sessionId: nil,
+                            liveText: nil,
                             pendingId: nil,
                             pendingText: nil,
                             lastText: nil,
@@ -328,6 +386,8 @@ final class BackgroundDictationSession: ObservableObject {
             phase: phase.rawValue,
             level: Double(liveLevel),
             elapsed: elapsed,
+            sessionId: currentSessionId,
+            liveText: livePartialText,
             pendingId: pendingId,
             pendingText: pendingTranscript,
             lastText: lastTranscript ?? whisperEngine.lastTranscript?.text,
@@ -364,21 +424,30 @@ final class BackgroundDictationSession: ObservableObject {
         }
 
         resetVAD()
+        currentSessionId = UUID().uuidString
+        livePartialText = nil
+        lastPartialSampleCount = 0
         sampleStore.start()
         lastActivityAt = Date()
         recordingStartedAt = Date()
         errorMessage = nil
         phase = .recording
+        startStreamingTimer()
         publishState()
-        print("[WhisperBG] Recording started.")
+        print("[WhisperBG] Recording started (session=\(currentSessionId ?? "")).")
     }
 
     private func cancelBackgroundCapture() {
         guard phase == .recording else { return }
+        stopStreamingTimer()
+        partialTask?.cancel()
+        partialTask = nil
         sampleStore.cancel()
         resetVAD()
         recordingStartedAt = nil
         liveLevel = 0.08
+        livePartialText = nil
+        currentSessionId = nil
         lastActivityAt = Date()
         phase = .armed
         publishState()
@@ -387,8 +456,12 @@ final class BackgroundDictationSession: ObservableObject {
 
     private func finishBackgroundCaptureAndTranscribe() {
         guard phase == .recording else { return }
+        stopStreamingTimer()
+
+        let sessionIdToFinalize = currentSessionId ?? UUID().uuidString
         let duration = Date().timeIntervalSince(recordingStartedAt ?? Date())
         let samples = sampleStore.finish()
+        let fallbackPartial = livePartialText
         resetVAD()
         recordingStartedAt = nil
         liveLevel = 0.08
@@ -397,6 +470,8 @@ final class BackgroundDictationSession: ObservableObject {
         print("[WhisperBG] Recording stopped (\(String(format: "%.2f", duration))s, \(samples.count) 16kHz samples).")
 
         guard samples.count >= 2400 else {
+            livePartialText = nil
+            currentSessionId = nil
             phase = .armed
             publishState()
             return
@@ -405,24 +480,33 @@ final class BackgroundDictationSession: ObservableObject {
         phase = .transcribing
         publishState()
 
+        let runningPartial = partialTask
         Task {
-            let text = await whisperEngine.transcribe(
+            // Wait briefly for any in-flight partial Core ML pass to finish so WhisperKit never collides.
+            if let runningPartial {
+                await runningPartial.value
+            }
+
+            let finalText = await whisperEngine.transcribe(
                 audioArray: samples,
                 duration: duration,
                 publishToKeyboard: false
-            )
+            ) ?? fallbackPartial
+
             lastActivityAt = Date()
 
-            if let text, !text.isEmpty {
-                print("[WhisperBG] Transcribed: \"\(text)\"")
-                pendingId = UUID().uuidString
-                pendingTranscript = text
-                lastTranscript = text
-                SharedBridge.publishTranscriptForKeyboard(text, alsoCopyToClipboard: false)
+            if let finalText, !finalText.isEmpty {
+                print("[WhisperBG] Finalized: \"\(finalText)\"")
+                pendingId = sessionIdToFinalize
+                pendingTranscript = finalText
+                lastTranscript = finalText
+                SharedBridge.publishTranscriptForKeyboard(finalText, alsoCopyToClipboard: false)
             } else {
-                print("[WhisperBG] Empty transcription result (error=\(whisperEngine.errorMessage ?? "none")).")
+                print("[WhisperBG] Empty transcription result.")
             }
 
+            livePartialText = nil
+            currentSessionId = nil
             if phase == .transcribing {
                 phase = .armed
                 publishState()
@@ -468,13 +552,13 @@ final class BackgroundDictationSession: ObservableObject {
     }
 }
 
-/// Thread-safe in-memory 16 kHz mono Float32 resampler & buffer (zero disk I/O, zero AVAudioConverter state bugs).
+/// Thread-safe in-memory 16 kHz mono Float32 resampler & buffer with non-destructive snapshotting for live streaming.
 private final class InMemoryAudioCapture: @unchecked Sendable {
     private let lock = NSLock()
     private var capturing = false
     private var samples16k: [Float] = []
     private let targetRate: Double = 16000.0
-    private let maxSamples = 16000 * 120 // Cap at 2 minutes per single dictation (~7.6 MB)
+    private let maxSamples = 16000 * 120
 
     var isCapturing: Bool {
         lock.lock()
@@ -519,6 +603,13 @@ private final class InMemoryAudioCapture: @unchecked Sendable {
             samples16k.append(contentsOf: chunk)
         }
         lock.unlock()
+    }
+
+    func snapshot() -> [Float] {
+        lock.lock()
+        let copy = samples16k
+        lock.unlock()
+        return copy
     }
 
     func finish() -> [Float] {
