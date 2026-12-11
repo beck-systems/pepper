@@ -20,6 +20,12 @@ On-device OpenAI Whisper for iPhone powered by [WhisperKit](https://github.com/a
    - Enable the keyboard under **Settings → General → Keyboard → Keyboards → Add New Keyboard… → Whisper**, then tap **Whisper → Allow Full Access → ON**.
    - Tap the **🌐 Globe** key in any app (Messages, Slack, Safari, Notes, Mail) to use your Catppuccin Whisper keyboard!
 
+## Privacy & Offline Architecture
+
+- **100% On-Device:** All speech recognition runs locally on your iPhone's Apple Neural Engine via WhisperKit. Temporary `.wav` recordings are deleted immediately after each transcription.
+- **Zero Cloud Servers:** After the one-time Core ML model download, dictation works completely offline — even in Airplane Mode.
+- **Why "Allow Full Access" is needed:** iOS requires **Allow Full Access** for local App Group IPC, clipboard fallback, and opening `WhisperiOS` — `WhisperKeyboard` contains zero networking code and never sends audio or text over the internet.
+
 ## Regenerating the Xcode Project
 
 If you edit `ios/project.yml`, regenerate `WhisperiOS.xcodeproj` with [XcodeGen](https://github.com/yonaskolb/XcodeGen):

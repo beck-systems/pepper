@@ -1,16 +1,31 @@
-# Whisper for macOS
+# Whisper for macOS & iOS
 
-A native SwiftUI macOS desktop dashboard and global **`Fn` (🌐)** speech-to-text dictation app powered by [OpenAI Whisper](https://github.com/openai/whisper) and styled with [Catppuccin](https://github.com/catppuccin/catppuccin) — running **100% locally** on Apple Silicon.
+A native SwiftUI macOS desktop dashboard, global **`Fn` (🌐)** speech-to-text app, and **zero-hop iPhone keyboard** powered by [OpenAI Whisper](https://github.com/openai/whisper) and styled with [Catppuccin](https://github.com/catppuccin/catppuccin) — running **100% locally & offline** on Apple Silicon.
 
 ![macOS](https://img.shields.io/badge/macOS-14%2B%20Apple%20Silicon-cba6f7?style=flat-square&logo=apple&logoColor=1e1e2e)
+![iOS](https://img.shields.io/badge/iOS-17%2B%20Keyboard-f5c2e7?style=flat-square&logo=apple&logoColor=1e1e2e)
 ![SwiftUI](https://img.shields.io/badge/UI-Native%20SwiftUI-89b4fa?style=flat-square&logo=swift&logoColor=1e1e2e)
 ![OpenAI Whisper](https://img.shields.io/badge/Engine-OpenAI%20Whisper-a6e3a1?style=flat-square)
-![Catppuccin](https://img.shields.io/badge/Theme-Catppuccin-f5c2e7?style=flat-square)
-![License](https://img.shields.io/badge/License-MIT-94e2d5?style=flat-square)
+![Offline](https://img.shields.io/badge/Privacy-100%25%20Offline-94e2d5?style=flat-square)
+![License](https://img.shields.io/badge/License-MIT-f9e2af?style=flat-square)
 
 <p align="center">
   <img src="docs/screenshots/studio-mocha.png" alt="Whisper Studio — Catppuccin Mocha" width="100%" />
 </p>
+
+---
+
+## Why This Was Built (Privacy-First & 100% Offline)
+
+Most modern dictation tools stream your microphone audio to cloud servers, charge monthly subscriptions, and store your transcripts off-device. This project was built to deliver the same fast, effortless dictation experience — global **`Fn`** key on macOS and an **in-place, zero-hop keyboard** on iPhone — while keeping **every word strictly on your own hardware**:
+
+- **Zero servers, zero cloud APIs, zero telemetry:** No API keys, no analytics, and no outbound networking code (`URLSession` is not used anywhere in the macOS or iOS apps).
+- **Runs completely offline (even in Airplane Mode):**
+  - **macOS:** Runs OpenAI Whisper locally on Apple Silicon via Python + PyTorch (`openai-whisper`).
+  - **iOS:** Runs OpenAI Whisper Core ML models locally on the Apple Neural Engine via [WhisperKit](https://github.com/argmaxinc/WhisperKit). Temporary `.wav` recordings are deleted immediately after each transcription finishes.
+  - **Zero-hop iOS Keyboard IPC:** Communicates exclusively over local on-device Darwin notifications and your private on-device App Group container.
+- **Only one-time network use:** Internet access is only needed the first time you download a Whisper model weight file (cached locally in `~/.cache/whisper` on Mac and on-device app storage on iPhone). After that, transcription works completely offline.
+- **Why iOS prompts for "Allow Full Access":** Apple groups local **App Group container access**, **clipboard access**, and **opening the companion app** under the same "Allow Full Access" toggle as internet access — `WhisperKeyboard` itself never connects to the internet.
 
 ---
 
