@@ -10,23 +10,35 @@ final class KeyboardBridgeModel: ObservableObject {
     @Published var needsGlobeKey: Bool = true
     @Published var hasAppGroup: Bool = SharedBridge.isAppGroupAvailable
 
-    // Live zero-hop background session state
+    // Full QWERTY + Swipe typing state
+    @Published var shiftState: ShiftState = .shifted
+    @Published var suggestions: [String] = []
+
+    // Live zero-hop background Whisper session state
     @Published var bgPhase: BackgroundSessionPhase = .inactive
     @Published var bgAlive: Bool = false
-    @Published var waveformLevels: [CGFloat] = Array(repeating: 0.12, count: 18)
+    @Published var waveformLevels: [CGFloat] = Array(repeating: 0.12, count: 16)
     @Published var recordingElapsed: TimeInterval = 0
 }
 
 final class KeyboardViewController: UIInputViewController {
     private let theme = ThemeStore()
     private let bridgeModel = KeyboardBridgeModel()
+    private let swipeEngine = SwipeTypingEngine()
+    private let haptic = UIImpactFeedbackGenerator(style: .light)
+
     private var hostingController: UIHostingController<CatppuccinKeyboardView>?
     private var pollTimer: Timer?
-    private var recordingStartedAt: Date?
+    private var deleteRepeatTimer: Timer?
+    private var lastShiftTapAt: Date?
+    private var lastSpaceTapAt: Date?
+    private var lastSwipedLength: Int = 0
+    private var lastInsertedViaSwipe: Bool = false
 
     override func viewDidLoad() {
         super.viewDidLoad()
 
+        haptic.prepare()
         bridgeModel.hasFullAccess = hasFullAccess
         bridgeModel.needsGlobeKey = needsInputModeSwitchKey
         bridgeModel.hasAppGroup = SharedBridge.isAppGroupAvailable
@@ -36,11 +48,17 @@ final class KeyboardViewController: UIInputViewController {
             model: bridgeModel,
             onPrimaryMicTap: { [weak self] in self?.handlePrimaryMicTap() },
             onCancelRecording: { [weak self] in self?.handleCancelRecording() },
-            onInsertText: { [weak self] text in self?.insertText(text) },
+            onKeyTap: { [weak self] text in self?.handleKeyTap(text) },
+            onSwipeComplete: { [weak self] points in self?.handleSwipeComplete(points) },
+            onSuggestionTap: { [weak self] word in self?.handleSuggestionTap(word) },
             onInsertLatest: { [weak self] in self?.insertLatestAvailable() },
             onUndoLastInsert: { [weak self] in self?.undoLastInsertedText() },
-            onDeleteBackward: { [weak self] in self?.textDocumentProxy.deleteBackward() },
-            onReturnTap: { [weak self] in self?.textDocumentProxy.insertText("\n") },
+            onShiftTap: { [weak self] in self?.handleShiftTap() },
+            onSpaceTap: { [weak self] in self?.handleSpaceTap() },
+            onDeleteTap: { [weak self] in self?.handleDeleteBackward() },
+            onDeleteHoldStart: { [weak self] in self?.startRepeatDelete() },
+            onDeleteHoldEnd: { [weak self] in self?.stopRepeatDelete() },
+            onReturnTap: { [weak self] in self?.handleReturnTap() },
             onNextKeyboard: { [weak self] in self?.advanceToNextInputMode() }
         )
 
@@ -55,7 +73,7 @@ final class KeyboardViewController: UIInputViewController {
             host.view.trailingAnchor.constraint(equalTo: view.trailingAnchor),
             host.view.topAnchor.constraint(equalTo: view.topAnchor),
             host.view.bottomAnchor.constraint(equalTo: view.bottomAnchor),
-            host.view.heightAnchor.constraint(equalToConstant: 256),
+            host.view.heightAnchor.constraint(equalToConstant: 264),
         ])
         host.didMove(toParent: self)
         self.hostingController = host
@@ -67,6 +85,7 @@ final class KeyboardViewController: UIInputViewController {
 
     deinit {
         pollTimer?.invalidate()
+        deleteRepeatTimer?.invalidate()
         DarwinNotify.removeAll(for: self)
     }
 
@@ -76,6 +95,7 @@ final class KeyboardViewController: UIInputViewController {
         bridgeModel.hasFullAccess = hasFullAccess
         bridgeModel.needsGlobeKey = needsInputModeSwitchKey
         bridgeModel.hasAppGroup = SharedBridge.isAppGroupAvailable
+        updateAutoCapitalization()
         syncWithHostApp()
         startPolling()
     }
@@ -84,9 +104,219 @@ final class KeyboardViewController: UIInputViewController {
         super.viewWillDisappear(animated)
         pollTimer?.invalidate()
         pollTimer = nil
+        stopRepeatDelete()
     }
 
-    // MARK: - Live Sync & Metering
+    override func textDidChange(_ textInput: UITextInput?) {
+        super.textDidChange(textInput)
+        updateAutoCapitalization()
+    }
+
+    // MARK: - QWERTY Tap & Swipe Typing
+
+    private func handleKeyTap(_ text: String) {
+        haptic.impactOccurred()
+        lastInsertedViaSwipe = false
+        lastSwipedLength = 0
+        textDocumentProxy.insertText(text)
+
+        if bridgeModel.shiftState == .shifted && text.rangeOfCharacter(from: .letters) != nil {
+            bridgeModel.shiftState = .lowercase
+        }
+        refreshTapSuggestions()
+    }
+
+    private func handleSwipeComplete(_ normalizedPoints: [CGPoint]) {
+        let candidates = swipeEngine.decodeSwipe(normalizedPoints: normalizedPoints, maxResults: 3)
+        guard let topRaw = candidates.first else { return }
+
+        haptic.impactOccurred()
+        let formattedTop = applyShiftCasing(to: topRaw)
+        let before = textDocumentProxy.documentContextBeforeInput ?? ""
+        let needsLeadingSpace = !before.isEmpty && !before.hasSuffix(" ") && !before.hasSuffix("\n") && !before.hasSuffix("(") && !before.hasSuffix("\"")
+        let payload = needsLeadingSpace ? " \(formattedTop)" : formattedTop
+
+        textDocumentProxy.insertText(payload)
+        lastInsertedViaSwipe = true
+        lastSwipedLength = formattedTop.count
+
+        if bridgeModel.shiftState == .shifted {
+            bridgeModel.shiftState = .lowercase
+        }
+
+        // Show top 3 swipe candidates so tapping #2 or #3 swaps the word immediately.
+        bridgeModel.suggestions = candidates.map { applyShiftCasingIfNeeded($0, reference: formattedTop) }
+    }
+
+    private func handleSuggestionTap(_ word: String) {
+        haptic.impactOccurred()
+        if lastInsertedViaSwipe && lastSwipedLength > 0 {
+            for _ in 0..<lastSwipedLength {
+                textDocumentProxy.deleteBackward()
+            }
+            textDocumentProxy.insertText(word)
+            lastSwipedLength = word.count
+            return
+        }
+
+        // Replace currently typed partial word + add trailing space
+        let current = currentWordBeforeCursor()
+        for _ in 0..<current.count {
+            textDocumentProxy.deleteBackward()
+        }
+        textDocumentProxy.insertText(word + " ")
+        bridgeModel.suggestions = []
+        updateAutoCapitalization()
+    }
+
+    private func handleShiftTap() {
+        haptic.impactOccurred()
+        let now = Date()
+        if let prev = lastShiftTapAt, now.timeIntervalSince(prev) <= 0.35, bridgeModel.shiftState == .shifted {
+            bridgeModel.shiftState = .capsLock
+            lastShiftTapAt = nil
+            return
+        }
+        lastShiftTapAt = now
+        switch bridgeModel.shiftState {
+        case .lowercase:
+            bridgeModel.shiftState = .shifted
+        case .shifted, .capsLock:
+            bridgeModel.shiftState = .lowercase
+        }
+    }
+
+    private func handleSpaceTap() {
+        haptic.impactOccurred()
+        lastInsertedViaSwipe = false
+        lastSwipedLength = 0
+        bridgeModel.suggestions = []
+
+        // Double-space inserts ". " after a word
+        let now = Date()
+        let before = textDocumentProxy.documentContextBeforeInput ?? ""
+        if let prev = lastSpaceTapAt,
+           now.timeIntervalSince(prev) <= 0.35,
+           before.hasSuffix(" "),
+           before.dropLast().last?.isLetter == true || before.dropLast().last?.isNumber == true {
+            textDocumentProxy.deleteBackward()
+            textDocumentProxy.insertText(". ")
+            lastSpaceTapAt = nil
+            updateAutoCapitalization()
+            return
+        }
+
+        lastSpaceTapAt = now
+        textDocumentProxy.insertText(" ")
+        updateAutoCapitalization()
+    }
+
+    private func handleReturnTap() {
+        haptic.impactOccurred()
+        lastInsertedViaSwipe = false
+        lastSwipedLength = 0
+        bridgeModel.suggestions = []
+        textDocumentProxy.insertText("\n")
+        updateAutoCapitalization()
+    }
+
+    private func handleDeleteBackward() {
+        haptic.impactOccurred()
+        // If user immediately hits backspace right after a swipe, delete the whole swiped word cleanly!
+        if lastInsertedViaSwipe && lastSwipedLength > 0 {
+            for _ in 0..<lastSwipedLength {
+                textDocumentProxy.deleteBackward()
+            }
+            if (textDocumentProxy.documentContextBeforeInput ?? "").hasSuffix(" ") {
+                textDocumentProxy.deleteBackward()
+            }
+            lastInsertedViaSwipe = false
+            lastSwipedLength = 0
+            bridgeModel.suggestions = []
+            updateAutoCapitalization()
+            return
+        }
+
+        textDocumentProxy.deleteBackward()
+        refreshTapSuggestions()
+        updateAutoCapitalization()
+    }
+
+    private func startRepeatDelete() {
+        stopRepeatDelete()
+        deleteRepeatTimer = Timer.scheduledTimer(withTimeInterval: 0.08, repeats: true) { [weak self] _ in
+            Task { @MainActor [weak self] in
+                guard let self else { return }
+                self.lastInsertedViaSwipe = false
+                self.lastSwipedLength = 0
+                self.textDocumentProxy.deleteBackward()
+            }
+        }
+    }
+
+    private func stopRepeatDelete() {
+        deleteRepeatTimer?.invalidate()
+        deleteRepeatTimer = nil
+        refreshTapSuggestions()
+        updateAutoCapitalization()
+    }
+
+    private func currentWordBeforeCursor() -> String {
+        guard let before = textDocumentProxy.documentContextBeforeInput, !before.isEmpty else {
+            return ""
+        }
+        var chars: [Character] = []
+        for ch in before.reversed() {
+            if ch.isLetter || ch == "'" {
+                chars.append(ch)
+            } else {
+                break
+            }
+        }
+        return String(chars.reversed())
+    }
+
+    private func refreshTapSuggestions() {
+        let partial = currentWordBeforeCursor()
+        if partial.count >= 2 {
+            bridgeModel.suggestions = swipeEngine.suggestions(forCurrentWord: partial, maxResults: 3)
+        } else {
+            bridgeModel.suggestions = []
+        }
+    }
+
+    private func updateAutoCapitalization() {
+        guard bridgeModel.shiftState != .capsLock else { return }
+        let before = textDocumentProxy.documentContextBeforeInput ?? ""
+        if before.isEmpty || before.hasSuffix("\n") || before.hasSuffix(". ") || before.hasSuffix("? ") || before.hasSuffix("! ") {
+            bridgeModel.shiftState = .shifted
+        } else if before.last?.isLetter == true {
+            bridgeModel.shiftState = .lowercase
+        }
+    }
+
+    private func applyShiftCasing(to word: String) -> String {
+        switch bridgeModel.shiftState {
+        case .capsLock:
+            return word.uppercased()
+        case .shifted:
+            return word.prefix(1).uppercased() + word.dropFirst()
+        case .lowercase:
+            return word
+        }
+    }
+
+    private func applyShiftCasingIfNeeded(_ candidate: String, reference: String) -> String {
+        if reference == reference.uppercased() && reference.count > 1 {
+            return candidate.uppercased()
+        }
+        if let first = reference.first, first.isUppercase {
+            return candidate.prefix(1).uppercased() + candidate.dropFirst()
+        }
+        return candidate
+    }
+
+    // MARK: - Live Whisper Zero-Hop Sync & Metering
 
     private func startPolling() {
         pollTimer?.invalidate()
@@ -104,17 +334,14 @@ final class KeyboardViewController: UIInputViewController {
 
         if state.phase == .recording {
             if let started = state.startedAt {
-                recordingStartedAt = started
                 bridgeModel.recordingElapsed = max(0, Date().timeIntervalSince(started))
             }
             bridgeModel.waveformLevels.removeFirst()
             bridgeModel.waveformLevels.append(CGFloat(state.level))
         } else {
-            recordingStartedAt = nil
             bridgeModel.recordingElapsed = 0
         }
 
-        // Also catch any transcript published between Darwin notifications.
         if let pending = SharedBridge.consumePendingKeyboardTranscript() {
             applyIncomingTranscript(pending)
         }
@@ -135,10 +362,18 @@ final class KeyboardViewController: UIInputViewController {
     }
 
     private func applyIncomingTranscript(_ text: String) {
-        insertText(text)
+        lastInsertedViaSwipe = false
+        lastSwipedLength = 0
+        bridgeModel.suggestions = []
+
+        let before = textDocumentProxy.documentContextBeforeInput ?? ""
+        let needsLeadingSpace = !before.isEmpty && !before.hasSuffix(" ") && !before.hasSuffix("\n")
+        textDocumentProxy.insertText(needsLeadingSpace ? " \(text)" : text)
+
         bridgeModel.lastInsertedText = text
         bridgeModel.availableTranscript = text
         bridgeModel.statusBanner = "Inserted ✓"
+        updateAutoCapitalization()
         DispatchQueue.main.asyncAfter(deadline: .now() + 2.4) { [weak self] in
             if self?.bridgeModel.statusBanner == "Inserted ✓" {
                 self?.bridgeModel.statusBanner = nil
@@ -146,16 +381,13 @@ final class KeyboardViewController: UIInputViewController {
         }
     }
 
-    // MARK: - Zero-Hop Mic Control
-
     private func handlePrimaryMicTap() {
-        // If background host app is armed and alive: stay 100% IN-PLACE (zero app hop!).
+        haptic.impactOccurred()
         if bridgeModel.bgAlive {
             switch bridgeModel.bgPhase {
             case .armed:
-                bridgeModel.waveformLevels = Array(repeating: 0.12, count: 18)
+                bridgeModel.waveformLevels = Array(repeating: 0.12, count: 16)
                 bridgeModel.bgPhase = .recording
-                recordingStartedAt = Date()
                 DarwinNotify.post(DarwinNotify.cmdStartRecording)
             case .recording:
                 bridgeModel.bgPhase = .transcribing
@@ -168,7 +400,6 @@ final class KeyboardViewController: UIInputViewController {
             return
         }
 
-        // Not armed yet: one-time hop to arm (if App Group available), or direct dictation fallback (free Apple ID).
         if bridgeModel.hasAppGroup {
             openHostURL(SharedBridge.armDeepLink)
         } else {
@@ -181,14 +412,6 @@ final class KeyboardViewController: UIInputViewController {
         bridgeModel.bgPhase = .armed
         bridgeModel.recordingElapsed = 0
         DarwinNotify.post(DarwinNotify.cmdCancelRecording)
-    }
-
-    private func insertText(_ text: String) {
-        let before = textDocumentProxy.documentContextBeforeInput ?? ""
-        let needsLeadingSpace = !before.isEmpty && !before.hasSuffix(" ") && !before.hasSuffix("\n")
-            && !(text.count == 1 && ".,?!—:\n ".contains(text))
-        let payload = needsLeadingSpace ? " \(text)" : text
-        textDocumentProxy.insertText(payload)
     }
 
     private func insertLatestAvailable() {
