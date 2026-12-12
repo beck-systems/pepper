@@ -190,6 +190,35 @@ struct CatppuccinPalette {
     }
 }
 
+enum AppIconVariant: String, CaseIterable, Identifiable {
+    case mocha = "mocha"
+    case macchiato = "macchiato"
+    case frappe = "frappe"
+    case latte = "latte"
+    case midnight = "midnight"
+
+    var id: String { rawValue }
+
+    var displayName: String {
+        switch self {
+        case .mocha: return "Mocha"
+        case .macchiato: return "Macchiato"
+        case .frappe: return "Frappé"
+        case .latte: return "Latte"
+        case .midnight: return "Deep"
+        }
+    }
+
+    var resourceName: String { "icon-\(rawValue)" }
+
+    func loadNSImage() -> NSImage? {
+        if let url = Bundle.main.url(forResource: resourceName, withExtension: "png") {
+            return NSImage(contentsOf: url)
+        }
+        return nil
+    }
+}
+
 @MainActor
 final class ThemeManager: ObservableObject {
     @Published var flavor: CatppuccinFlavor {
@@ -199,15 +228,32 @@ final class ThemeManager: ObservableObject {
         }
     }
 
+    @Published var iconVariant: AppIconVariant {
+        didSet {
+            UserDefaults.standard.set(iconVariant.rawValue, forKey: Self.iconStorageKey)
+            applyAppIcon()
+        }
+    }
+
     var palette: CatppuccinPalette { flavor.palette }
     var colorScheme: ColorScheme { flavor.isDark ? .dark : .light }
 
     private static let storageKey = "Whisper.Theme.catppuccinFlavor"
+    private static let iconStorageKey = "Whisper.Theme.appIconVariant"
 
     init() {
         let saved = UserDefaults.standard.string(forKey: Self.storageKey) ?? ""
         self.flavor = CatppuccinFlavor(rawValue: saved) ?? .mocha
+        let savedIcon = UserDefaults.standard.string(forKey: Self.iconStorageKey) ?? ""
+        self.iconVariant = AppIconVariant(rawValue: savedIcon) ?? .mocha
         applyWindowAppearance()
+        applyAppIcon()
+    }
+
+    func applyAppIcon() {
+        if let img = iconVariant.loadNSImage() {
+            NSApp.applicationIconImage = img
+        }
     }
 
     func applyWindowAppearance() {

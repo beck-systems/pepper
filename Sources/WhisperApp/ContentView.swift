@@ -95,14 +95,21 @@ struct ContentView: View {
         VStack(alignment: .leading, spacing: 0) {
             // Brand header (with room for macOS traffic lights above)
             HStack(spacing: 11) {
-                ZStack {
-                    RoundedRectangle(cornerRadius: 11, style: .continuous)
-                        .fill(palette.accentGradient)
-                        .frame(width: 36, height: 36)
-                        .shadow(color: palette.mauve.opacity(0.35), radius: 8, y: 2)
-                    Image(systemName: "waveform")
-                        .font(.system(size: 16, weight: .bold))
-                        .foregroundStyle(palette.crust)
+                if let iconImg = theme.iconVariant.loadNSImage() {
+                    Image(nsImage: iconImg)
+                        .resizable()
+                        .interpolation(.high)
+                        .aspectRatio(contentMode: .fit)
+                        .frame(width: 40, height: 40)
+                } else {
+                    ZStack {
+                        RoundedRectangle(cornerRadius: 11, style: .continuous)
+                            .fill(palette.accentGradient)
+                            .frame(width: 36, height: 36)
+                        Image(systemName: "waveform")
+                            .font(.system(size: 16, weight: .bold))
+                            .foregroundStyle(palette.crust)
+                    }
                 }
 
                 VStack(alignment: .leading, spacing: 1) {
@@ -184,8 +191,8 @@ struct ContentView: View {
             .padding(.horizontal, 12)
             .padding(.bottom, 12)
 
-            // Catppuccin Flavor Switcher
-            VStack(alignment: .leading, spacing: 8) {
+            // Catppuccin Flavor + 5-Icon Switcher
+            VStack(alignment: .leading, spacing: 9) {
                 HStack {
                     Text("CATPPUCCIN")
                         .font(.system(size: 9.5, weight: .bold))
@@ -222,6 +229,48 @@ struct ContentView: View {
                         .help("Catppuccin \(flavor.displayName)")
                     }
                     Spacer()
+                }
+
+                Divider().overlay(palette.surface0)
+
+                HStack {
+                    Text("APP ICON")
+                        .font(.system(size: 9.5, weight: .bold))
+                        .tracking(1.0)
+                        .foregroundStyle(palette.overlay0)
+                    Spacer()
+                    Text(theme.iconVariant.displayName)
+                        .font(.system(size: 10.5, weight: .medium))
+                        .foregroundStyle(palette.lavender)
+                }
+
+                HStack(spacing: 5) {
+                    ForEach(AppIconVariant.allCases) { variant in
+                        let isSelected = theme.iconVariant == variant
+                        Button {
+                            theme.iconVariant = variant
+                        } label: {
+                            Group {
+                                if let img = variant.loadNSImage() {
+                                    Image(nsImage: img)
+                                        .resizable()
+                                        .interpolation(.high)
+                                        .aspectRatio(contentMode: .fit)
+                                } else {
+                                    RoundedRectangle(cornerRadius: 6)
+                                        .fill(palette.surface0)
+                                }
+                            }
+                            .frame(width: 30, height: 30)
+                            .padding(1.5)
+                            .background(
+                                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                    .strokeBorder(isSelected ? palette.mauve : Color.clear, lineWidth: 1.8)
+                            )
+                        }
+                        .buttonStyle(.plain)
+                        .help("\(variant.displayName) App Icon")
+                    }
                 }
             }
             .padding(12)

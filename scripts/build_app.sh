@@ -14,8 +14,13 @@ echo "==> Building $APP_NAME.app in $BUILD_DIR"
 rm -rf "$APP_BUNDLE"
 mkdir -p "$MACOS_DIR" "$RESOURCES_DIR"
 
-# 1. Generate macOS .icns app icon
-swift "$PROJECT_DIR/scripts/generate_icon.swift" "$RESOURCES_DIR/Whisper.icns"
+# 1. Generate macOS .icns bundle icon + all 5 Catppuccin dog icon variants for live Dock switching
+ICONS_SRC="$PROJECT_DIR/assets/icons"
+swift "$PROJECT_DIR/scripts/generate_icon.swift" "$ICONS_SRC/dog-mocha.png" "$RESOURCES_DIR/Whisper.icns" "$RESOURCES_DIR/icon-mocha.png"
+swift "$PROJECT_DIR/scripts/generate_icon.swift" "$ICONS_SRC/dog-macchiato.png" /dev/null "$RESOURCES_DIR/icon-macchiato.png"
+swift "$PROJECT_DIR/scripts/generate_icon.swift" "$ICONS_SRC/dog-frappe.png" /dev/null "$RESOURCES_DIR/icon-frappe.png"
+swift "$PROJECT_DIR/scripts/generate_icon.swift" "$ICONS_SRC/dog-latte.png" /dev/null "$RESOURCES_DIR/icon-latte.png"
+swift "$PROJECT_DIR/scripts/generate_icon.swift" "$ICONS_SRC/dog-mocha-deep.png" /dev/null "$RESOURCES_DIR/icon-midnight.png"
 
 # 2. Copy Python worker into bundle Resources
 cp "$PROJECT_DIR/backend/whisper_worker.py" "$RESOURCES_DIR/whisper_worker.py"

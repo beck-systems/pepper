@@ -1,6 +1,47 @@
 import SwiftUI
 import UIKit
 
+enum IOSAppIconOption: String, CaseIterable, Identifiable {
+    case mocha
+    case macchiato
+    case frappe
+    case latte
+    case midnight
+
+    var id: String { rawValue }
+
+    var label: String {
+        switch self {
+        case .mocha: return "Mocha"
+        case .macchiato: return "Macchiato"
+        case .frappe: return "Frappé"
+        case .latte: return "Latte"
+        case .midnight: return "Deep"
+        }
+    }
+
+    /// Nil selects the primary AppIcon (Mocha).
+    var alternateIconName: String? {
+        switch self {
+        case .mocha: return nil
+        case .macchiato: return "AppIconMacchiato"
+        case .frappe: return "AppIconFrappe"
+        case .latte: return "AppIconLatte"
+        case .midnight: return "AppIconMidnight"
+        }
+    }
+
+    var previewAsset: String {
+        switch self {
+        case .mocha: return "IconPreviewMocha"
+        case .macchiato: return "IconPreviewMacchiato"
+        case .frappe: return "IconPreviewFrappe"
+        case .latte: return "IconPreviewLatte"
+        case .midnight: return "IconPreviewMidnight"
+        }
+    }
+}
+
 enum IOSTab: String, CaseIterable, Identifiable {
     case dictate = "Dictate"
     case keyboard = "Keyboard"
@@ -30,6 +71,7 @@ struct ContentView: View {
     @State private var showReturnBanner: Bool = false
     @State private var keyboardTestText: String = ""
     @State private var copiedFeedback: Bool = false
+    @State private var activeIconName: String? = UIApplication.shared.alternateIconName
 
     private var palette: CatppuccinPalette { theme.palette }
     private let timeoutChoices = [5, 15, 30, 60]
@@ -662,6 +704,50 @@ struct ContentView: View {
                                     .padding(.vertical, 10)
                                     .background(palette.mantle, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
                                     .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(active ? palette.mauve : palette.surface0, lineWidth: 1))
+                                }
+                            }
+                        }
+                    }
+                    .padding(.top, 8)
+
+                    // 5 Catppuccin Dog App Icons (Home Screen Switcher)
+                    VStack(alignment: .leading, spacing: 10) {
+                        Text("APP ICON")
+                            .font(.caption2.weight(.bold))
+                            .foregroundStyle(palette.overlay1)
+
+                        HStack(spacing: 8) {
+                            ForEach(IOSAppIconOption.allCases) { icon in
+                                let isSelected = activeIconName == icon.alternateIconName
+                                Button {
+                                    UIApplication.shared.setAlternateIconName(icon.alternateIconName) { err in
+                                        if err == nil {
+                                            Task { @MainActor in
+                                                activeIconName = icon.alternateIconName
+                                            }
+                                        }
+                                    }
+                                } label: {
+                                    VStack(spacing: 6) {
+                                        Image(icon.previewAsset)
+                                            .resizable()
+                                            .interpolation(.high)
+                                            .aspectRatio(contentMode: .fit)
+                                            .frame(width: 48, height: 48)
+                                            .clipShape(RoundedRectangle(cornerRadius: 11, style: .continuous))
+                                            .overlay(
+                                                RoundedRectangle(cornerRadius: 11, style: .continuous)
+                                                    .strokeBorder(isSelected ? palette.mauve : palette.surface1, lineWidth: isSelected ? 2.2 : 0.8)
+                                            )
+                                        Text(icon.label)
+                                            .font(.system(size: 10, weight: isSelected ? .bold : .medium))
+                                            .foregroundStyle(isSelected ? palette.mauve : palette.subtext0)
+                                            .lineLimit(1)
+                                    }
+                                    .frame(maxWidth: .infinity)
+                                    .padding(.vertical, 8)
+                                    .background(palette.mantle, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                                    .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(isSelected ? palette.mauve : palette.surface0, lineWidth: 1))
                                 }
                             }
                         }
