@@ -361,17 +361,22 @@ final class KeyboardViewController: UIInputViewController {
 
     private func applyHostResponse(_ resp: LoopbackIPCResponse?) {
         guard let resp else {
-            bridgeModel.bgAlive = false
-            bridgeModel.bgPhase = .inactive
-            bridgeModel.recordingElapsed = 0
+            if bridgeModel.bgAlive { bridgeModel.bgAlive = false }
+            if bridgeModel.bgPhase != .inactive { bridgeModel.bgPhase = .inactive }
+            if bridgeModel.recordingElapsed != 0 { bridgeModel.recordingElapsed = 0 }
             return
         }
 
         let phase = BackgroundSessionPhase(rawValue: resp.phase) ?? .inactive
-        bridgeModel.bgAlive = (phase != .inactive)
-        bridgeModel.bgPhase = phase
-        bridgeModel.recordingElapsed = resp.elapsed
-        bridgeModel.availableTranscript = resp.lastText
+        let alive = (phase != .inactive)
+        if bridgeModel.bgAlive != alive { bridgeModel.bgAlive = alive }
+        if bridgeModel.bgPhase != phase { bridgeModel.bgPhase = phase }
+        if abs(bridgeModel.recordingElapsed - resp.elapsed) >= 0.05 {
+            bridgeModel.recordingElapsed = resp.elapsed
+        }
+        if bridgeModel.availableTranscript != resp.lastText {
+            bridgeModel.availableTranscript = resp.lastText
+        }
 
         if let flavor = CatppuccinFlavor(rawValue: resp.flavor), theme.flavor != flavor {
             theme.flavor = flavor

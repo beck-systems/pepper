@@ -35,9 +35,8 @@ struct CatppuccinKeyboardView: View {
     let onNextKeyboard: () -> Void
 
     @State private var layoutMode: KeyboardLayoutMode = .letters
-    @State private var swipePoints: [CGPoint] = []
-    @State private var isSwiping: Bool = false
     @State private var activeHoverKey: Character? = nil
+    @State private var isSwiping: Bool = false
     @State private var isHoldingDelete: Bool = false
 
     private var palette: CatppuccinPalette { theme.palette }
@@ -269,73 +268,42 @@ struct CatppuccinKeyboardView: View {
                     }
                 }
 
-                // Glowing Catppuccin Tapered Swipe Trail Overlay
-                if isSwiping && swipePoints.count >= 2 {
-                    Canvas { context, _ in
-                        let total = swipePoints.count
-                        for i in 1..<total {
-                            let progress = Double(i) / Double(max(1, total - 1))
-                            var seg = Path()
-                            seg.move(to: swipePoints[i - 1])
-                            seg.addLine(to: swipePoints[i])
-                            let strokeWidth = CGFloat(2.5 + progress * 5.5)
-                            let color = progress < 0.5 ? palette.mauve : palette.sapphire
-                            context.stroke(
-                                seg,
-                                with: .color(color.opacity(0.35 + progress * 0.6)),
-                                style: StrokeStyle(lineWidth: strokeWidth, lineCap: .round, lineJoin: .round)
-                            )
-                        }
-                    }
-                    .allowsHitTesting(false)
-                }
-            }
-            .contentShape(Rectangle())
-            // Simultaneous drag gesture covers the letter rows while letting Shift & Backspace buttons handle taps cleanly.
-            .gesture(
-                DragGesture(minimumDistance: 0, coordinateSpace: .local)
-                    .onChanged { value in
-                        let loc = value.location
-                        // Ignore touches starting on the Shift or Backspace outer corners of row 3
-                        if swipePoints.isEmpty && isActionCorner(loc, in: gridSize, rowHeight: keyHeight, actionWidth: unitWidth * 1.45) {
-                            return
-                        }
-                        if swipePoints.isEmpty {
-                            swipePoints = [loc]
-                            activeHoverKey = letterAt(loc, in: gridSize)
+                // Native 120Hz UIKit Touch + Glowing Catppuccin Swipe Trail Overlay.
+                // Passes touches on Shift & Backspace corners straight through to the buttons below.
+                SwipeTouchOverlay(
+                    rowHeight: keyHeight,
+                    actionCornerWidth: unitWidth * 1.48,
+                    startColor: UIColor(palette.mauve),
+                    endColor: UIColor(palette.sapphire),
+                    onHoverChanged: { pt in
+                        if let pt {
+                            activeHoverKey = letterAt(pt, in: gridSize)
                         } else {
-                            let prev = swipePoints.last ?? loc
-                            if hypot(loc.x - prev.x, loc.y - prev.y) >= 3.0 {
-                                swipePoints.append(loc)
-                            }
-                            activeHoverKey = letterAt(loc, in: gridSize)
-                            if !isSwiping && pathDistance(swipePoints) >= 18.0 {
-                                isSwiping = true
-                            }
-                        }
-                    }
-                    .onEnded { value in
-                        defer {
-                            swipePoints = []
-                            isSwiping = false
                             activeHoverKey = nil
                         }
-                        guard !swipePoints.isEmpty else { return }
-
-                        if isSwiping && swipePoints.count >= 3 {
-                            let normalized = swipePoints.map { pt in
-                                CGPoint(
-                                    x: max(0, min(1, pt.x / max(1, gridSize.width))),
-                                    y: max(0, min(1, pt.y / max(1, gridSize.height)))
-                                )
-                            }
-                            onSwipeComplete(normalized)
-                        } else if let ch = letterAt(value.location, in: gridSize) ?? activeHoverKey {
+                    },
+                    onSwipingChanged: { swiping in
+                        if isSwiping != swiping {
+                            isSwiping = swiping
+                        }
+                    },
+                    onTap: { pt in
+                        if let ch = letterAt(pt, in: gridSize) {
                             let str = model.shiftState.isUpper ? String(ch).uppercased() : String(ch)
                             onKeyTap(str)
                         }
+                    },
+                    onSwipeFinished: { rawPoints in
+                        let normalized = rawPoints.map { pt in
+                            CGPoint(
+                                x: max(0, min(1, pt.x / max(1, gridSize.width))),
+                                y: max(0, min(1, pt.y / max(1, gridSize.height)))
+                            )
+                        }
+                        onSwipeComplete(normalized)
                     }
-            )
+                )
+            }
         }
         .frame(height: 152)
     }
@@ -520,12 +488,6 @@ struct CatppuccinKeyboardView: View {
 
     // MARK: - Touch Geometry Helpers
 
-    private func isActionCorner(_ pt: CGPoint, in size: CGSize, rowHeight: CGFloat, actionWidth: CGFloat) -> Bool {
-        let inRow3 = pt.y >= size.height - rowHeight - 4
-        guard inRow3 else { return false }
-        return pt.x <= actionWidth || pt.x >= size.width - actionWidth
-    }
-
     private func letterAt(_ pt: CGPoint, in size: CGSize) -> Character? {
         let nx = max(0, min(1, pt.x / max(1, size.width)))
         let ny = max(0, min(1, pt.y / max(1, size.height)))
@@ -543,17 +505,168 @@ struct CatppuccinKeyboardView: View {
         }
     }
 
-    private func pathDistance(_ pts: [CGPoint]) -> CGFloat {
-        guard pts.count >= 2 else { return 0 }
-        var total: CGFloat = 0
-        for i in 1..<pts.count {
-            total += hypot(pts[i].x - pts[i - 1].x, pts[i].y - pts[i - 1].y)
-        }
-        return total
-    }
-
     private func formatTimer(_ interval: TimeInterval) -> String {
         let total = max(0, Int(interval))
         return String(format: "%d:%02d", total / 60, total % 60)
+    }
+}
+
+// MARK: - Native UIKit 120Hz Touch + Glowing Swipe Trail View
+
+private struct SwipeTouchOverlay: UIViewRepresentable {
+    let rowHeight: CGFloat
+    let actionCornerWidth: CGFloat
+    let startColor: UIColor
+    let endColor: UIColor
+    let onHoverChanged: (CGPoint?) -> Void
+    let onSwipingChanged: (Bool) -> Void
+    let onTap: (CGPoint) -> Void
+    let onSwipeFinished: ([CGPoint]) -> Void
+
+    func makeUIView(context: Context) -> SwipeCanvasUIView {
+        let view = SwipeCanvasUIView()
+        view.backgroundColor = .clear
+        view.isOpaque = false
+        view.isMultipleTouchEnabled = false
+        updateUIView(view, context: context)
+        return view
+    }
+
+    func updateUIView(_ uiView: SwipeCanvasUIView, context: Context) {
+        uiView.rowHeight = rowHeight
+        uiView.actionCornerWidth = actionCornerWidth
+        uiView.startColor = startColor
+        uiView.endColor = endColor
+        uiView.onHoverChanged = onHoverChanged
+        uiView.onSwipingChanged = onSwipingChanged
+        uiView.onTap = onTap
+        uiView.onSwipeFinished = onSwipeFinished
+    }
+}
+
+private final class SwipeCanvasUIView: UIView {
+    var rowHeight: CGFloat = 46
+    var actionCornerWidth: CGFloat = 52
+    var startColor: UIColor = .systemPurple
+    var endColor: UIColor = .systemCyan
+    var onHoverChanged: ((CGPoint?) -> Void)?
+    var onSwipingChanged: ((Bool) -> Void)?
+    var onTap: ((CGPoint) -> Void)?
+    var onSwipeFinished: (([CGPoint]) -> Void)?
+
+    private var points: [CGPoint] = []
+    private var totalTravel: CGFloat = 0
+    private var swiping: Bool = false
+
+    override func point(inside point: CGPoint, with event: UIEvent?) -> Bool {
+        // Let taps on Shift (bottom-left) and Backspace (bottom-right) fall straight through to their buttons.
+        guard bounds.contains(point) else { return false }
+        let inBottomRow = point.y >= bounds.height - rowHeight - 4
+        if inBottomRow && (point.x <= actionCornerWidth || point.x >= bounds.width - actionCornerWidth) {
+            return false
+        }
+        return true
+    }
+
+    override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent?) {
+        guard let touch = touches.first else { return }
+        let pt = touch.location(in: self)
+        points = [pt]
+        totalTravel = 0
+        swiping = false
+        onHoverChanged?(pt)
+        onSwipingChanged?(false)
+        setNeedsDisplay()
+    }
+
+    override func touchesMoved(_ touches: Set<UITouch>, with event: UIEvent?) {
+        guard let touch = touches.first else { return }
+        let pt = touch.location(in: self)
+        if let prev = points.last {
+            let d = hypot(pt.x - prev.x, pt.y - prev.y)
+            if d >= 2.0 && points.count < 600 {
+                totalTravel += d
+                points.append(pt)
+            }
+        } else {
+            points = [pt]
+        }
+
+        if !swiping && totalTravel >= 14.0 {
+            swiping = true
+            onSwipingChanged?(true)
+        }
+        onHoverChanged?(pt)
+        setNeedsDisplay()
+    }
+
+    override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent?) {
+        let endPt = touches.first?.location(in: self) ?? points.last
+        let capturedPoints = points
+        let wasSwiping = swiping
+
+        points = []
+        totalTravel = 0
+        swiping = false
+        onHoverChanged?(nil)
+        onSwipingChanged?(false)
+        setNeedsDisplay()
+
+        if wasSwiping && capturedPoints.count >= 3 {
+            onSwipeFinished?(capturedPoints)
+        } else if let endPt {
+            onTap?(endPt)
+        }
+    }
+
+    override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent?) {
+        points = []
+        totalTravel = 0
+        swiping = false
+        onHoverChanged?(nil)
+        onSwipingChanged?(false)
+        setNeedsDisplay()
+    }
+
+    override func draw(_ rect: CGRect) {
+        guard swiping, points.count >= 2, let ctx = UIGraphicsGetCurrentContext() else { return }
+
+        // Only draw the most recent ~36 points as a sleek comet tail while keeping full path for decoding
+        let tail = points.count > 36 ? Array(points.suffix(36)) : points
+        let count = tail.count
+
+        var r1: CGFloat = 0.8, g1: CGFloat = 0.65, b1: CGFloat = 0.97, a1: CGFloat = 1
+        var r2: CGFloat = 0.45, g2: CGFloat = 0.78, b2: CGFloat = 0.93, a2: CGFloat = 1
+        startColor.getRed(&r1, green: &g1, blue: &b1, alpha: &a1)
+        endColor.getRed(&r2, green: &g2, blue: &b2, alpha: &a2)
+
+        ctx.setLineCap(.round)
+        ctx.setLineJoin(.round)
+
+        for i in 1..<count {
+            let t = CGFloat(i) / CGFloat(max(1, count - 1))
+            let r = r1 + (r2 - r1) * t
+            let g = g1 + (g2 - g1) * t
+            let b = b1 + (b2 - b1) * t
+
+            let p0 = tail[i - 1]
+            let p1 = tail[i]
+
+            // Soft outer glow
+            ctx.setStrokeColor(UIColor(red: r, green: g, blue: b, alpha: 0.28 * t).cgColor)
+            ctx.setLineWidth(4.0 + t * 11.0)
+            ctx.beginPath()
+            ctx.move(to: p0)
+            ctx.addLine(to: p1)
+            ctx.strokePath()
+
+            // Crisp bright inner core
+            ctx.setStrokeColor(UIColor(red: r, green: g, blue: b, alpha: 0.45 + 0.55 * t).cgColor)
+            ctx.setLineWidth(1.8 + t * 5.2)
+            ctx.beginPath()
+            ctx.move(to: p0)
+            ctx.addLine(to: p1)
+            ctx.strokePath()
+        }
     }
 }
