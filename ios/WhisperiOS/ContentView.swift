@@ -76,6 +76,10 @@ struct ContentView: View {
     private var palette: CatppuccinPalette { theme.palette }
     private let timeoutChoices = [5, 15, 30, 60]
 
+    private var currentIconOption: IOSAppIconOption {
+        IOSAppIconOption.allCases.first(where: { $0.alternateIconName == activeIconName }) ?? .mocha
+    }
+
     var body: some View {
         TabView(selection: $selectedTab) {
             dictateTab
@@ -447,8 +451,25 @@ struct ContentView: View {
                 .padding(18)
             }
             .background(palette.base.ignoresSafeArea())
-            .navigationTitle("Whisper")
+            .navigationBarTitleDisplayMode(.inline)
             .toolbar {
+                ToolbarItem(placement: .topBarLeading) {
+                    HStack(spacing: 10) {
+                        Image(currentIconOption.previewAsset)
+                            .resizable()
+                            .interpolation(.high)
+                            .aspectRatio(contentMode: .fit)
+                            .frame(width: 32, height: 32)
+                            .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                    .strokeBorder(palette.mauve.opacity(0.45), lineWidth: 1)
+                            )
+                        Text("Whisper")
+                            .font(.system(size: 20, weight: .bold, design: .rounded))
+                            .foregroundStyle(palette.text)
+                    }
+                }
                 ToolbarItem(placement: .topBarTrailing) {
                     Menu {
                         ForEach(CatppuccinFlavor.allCases) { flavor in
