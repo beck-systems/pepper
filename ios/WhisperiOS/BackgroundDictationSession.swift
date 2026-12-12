@@ -48,7 +48,8 @@ final class BackgroundDictationSession: ObservableObject {
     private var speechDetected = false
     private var consecutiveSpeechChunks = 0
     private var lastSpeechAt: Date?
-    private var noiseFloorDb: Double = -48.0
+    private var noiseFloorDb: Double = -50.0
+    private var peakSpeechDb: Double = -50.0
     private var calibrationSamples = 0
 
     init(whisperEngine: WhisperKitEngine) {
@@ -193,7 +194,7 @@ final class BackgroundDictationSession: ObservableObject {
 
     private func startStreamingTimer() {
         stopStreamingTimer()
-        streamingTimer = Timer.scheduledTimer(withTimeInterval: 0.90, repeats: true) { [weak self] _ in
+        streamingTimer = Timer.scheduledTimer(withTimeInterval: 0.85, repeats: true) { [weak self] _ in
             Task { @MainActor [weak self] in
                 self?.triggerLivePartialDecodeIfNeeded()
             }
@@ -206,10 +207,10 @@ final class BackgroundDictationSession: ObservableObject {
     }
 
     private func triggerLivePartialDecodeIfNeeded() {
-        guard phase == .recording, partialTask == nil, speechDetected else { return }
+        // Do NOT gate on `speechDetected`: let WhisperKit itself decode as soon as >= 0.65s of audio arrives!
+        guard phase == .recording, partialTask == nil else { return }
         let snapshot = sampleStore.snapshot()
-        // Wait until at least 0.45s of new audio has accumulated since the previous partial decode.
-        guard snapshot.count >= 6400, snapshot.count - lastPartialSampleCount >= 7200 else { return }
+        guard snapshot.count >= 10400, snapshot.count - lastPartialSampleCount >= 6400 else { return }
 
         let sessionIdForPass = currentSessionId
         lastPartialSampleCount = snapshot.count
@@ -224,20 +225,27 @@ final class BackgroundDictationSession: ObservableObject {
             if self.phase == .recording, self.currentSessionId == sessionIdForPass, let partial, !partial.isEmpty {
                 if partial != self.livePartialText {
                     self.livePartialText = partial
+                    // Neural speech confirmation: if Whisper produced new words, speech is definitely active!
+                    if !self.speechDetected {
+                        self.speechDetected = true
+                        self.lastSpeechAt = Date()
+                    }
                     self.publishState()
+                    print("[WhisperBG] Live stream -> \"\(partial)\"")
                 }
             }
             self.partialTask = nil
         }
     }
 
-    // MARK: - Smart End-of-Speech Voice Activity Detection (Auto-Stop)
+    // MARK: - Peak-Adaptive Voice Activity Detection (Auto-Stop on Pause)
 
     private func resetVAD() {
         speechDetected = false
         consecutiveSpeechChunks = 0
         lastSpeechAt = nil
-        noiseFloorDb = -46.0
+        noiseFloorDb = -50.0
+        peakSpeechDb = -50.0
         calibrationSamples = 0
     }
 
@@ -248,46 +256,54 @@ final class BackgroundDictationSession: ObservableObject {
         let now = Date()
         let elapsed = now.timeIntervalSince(startedAt)
 
-        // Calibrate ambient noise floor over the initial ~0.25s (first 6 chunks)
-        if calibrationSamples < 6 && !speechDetected {
+        // Calibrate true ambient room noise over the first 4 chunks (~0.17s) without clamping
+        if calibrationSamples < 4 && !speechDetected {
             if calibrationSamples == 0 {
-                noiseFloorDb = min(-30.0, db)
+                noiseFloorDb = db
             } else {
-                noiseFloorDb = noiseFloorDb * 0.65 + min(-30.0, db) * 0.35
+                noiseFloorDb = noiseFloorDb * 0.6 + db * 0.4
             }
             calibrationSamples += 1
+            return
         }
 
-        // Responsive speech threshold: 11 dB above ambient room noise (clamped between -34 dB and -18 dB)
-        // so AC/fan hum won't prevent auto-stop while normal speech triggers cleanly.
-        let speechThreshold = max(-34.0, min(-18.0, noiseFloorDb + 11.0))
+        // Dynamic onset & silence thresholds relative to actual room noise and peak voice level:
+        // - Onset: just +6 dB above room ambient (catches normal & soft voices at arm's length)
+        // - Ongoing voice vs silence: max(floor + 5 dB, peakVoice - 14 dB) so pausing ALWAYS drops below threshold!
+        let onsetThreshold = noiseFloorDb + 6.0
+        let activeThreshold = speechDetected
+            ? max(noiseFloorDb + 5.0, peakSpeechDb - 14.0)
+            : onsetThreshold
 
-        if db >= speechThreshold {
+        if db >= activeThreshold {
             consecutiveSpeechChunks += 1
-            if consecutiveSpeechChunks >= 2 {
+            if db > peakSpeechDb {
+                peakSpeechDb = db
+            }
+            if speechDetected || consecutiveSpeechChunks >= 2 {
                 if !speechDetected {
                     speechDetected = true
-                    print("[WhisperBG] Speech started (db=\(String(format: "%.1f", db)), thresh=\(String(format: "%.1f", speechThreshold))).")
+                    peakSpeechDb = db
+                    print("[WhisperBG] Speech onset (db=\(String(format: "%.1f", db)), floor=\(String(format: "%.1f", noiseFloorDb))).")
                 }
                 lastSpeechAt = now
             }
         } else {
             consecutiveSpeechChunks = 0
-            // Gently adapt noise floor downward if room gets quieter
+            // Gently track ambient floor downward while quiet
             if db < noiseFloorDb {
-                noiseFloorDb = noiseFloorDb * 0.92 + db * 0.08
+                noiseFloorDb = noiseFloorDb * 0.90 + db * 0.10
             }
         }
 
         if speechDetected, let lastSpeech = lastSpeechAt {
             let silenceDuration = now.timeIntervalSince(lastSpeech)
             if silenceDuration >= autoStopPauseSeconds {
-                print("[WhisperBG] Auto-stopping after \(String(format: "%.2f", silenceDuration))s pause.")
+                print("[WhisperBG] Auto-stopping after \(String(format: "%.2f", silenceDuration))s pause (floor=\(String(format: "%.1f", noiseFloorDb)), peak=\(String(format: "%.1f", peakSpeechDb))).")
                 finishBackgroundCaptureAndTranscribe()
                 return
             }
         } else if !speechDetected && elapsed >= 20.0 {
-            // Generous 20s wait if user pauses to think before speaking; never cancels while talking.
             print("[WhisperBG] No speech detected for 20s — returning to ready.")
             cancelBackgroundCapture()
         }

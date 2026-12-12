@@ -114,7 +114,7 @@ enum SharedBridge {
 
     static func loadAutoStopPauseSeconds() -> Double {
         let v = defaults.double(forKey: Keys.autoStopPauseSeconds)
-        return v > 0 ? v : 1.4
+        return v > 0 ? v : 1.2
     }
 
     static func saveAutoStopPauseSeconds(_ seconds: Double) {

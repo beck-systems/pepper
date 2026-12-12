@@ -35,10 +35,10 @@ struct IOSWhisperModel: Identifiable, Hashable {
             accuracy: 0.84
         ),
         IOSWhisperModel(
-            id: "openai_whisper-large-v3_turbo",
-            label: "Large v3 Turbo",
-            size: "~630 MB",
-            note: "Best accuracy (iPhone 15 Pro / 16+)",
+            id: "openai_whisper-large-v3-v20240930_626MB",
+            label: "Large v3 (626MB)",
+            size: "~626 MB",
+            note: "Quantized Core ML (iPhone 15 Pro / 16+)",
             speed: 0.56,
             accuracy: 0.96
         ),
@@ -47,25 +47,47 @@ struct IOSWhisperModel: Identifiable, Hashable {
 
 @MainActor
 final class WhisperKitEngine: ObservableObject {
-    @Published var selectedModel: String {
-        didSet { SharedBridge.saveModel(selectedModel) }
-    }
+    @Published var selectedModel: String
     @Published var selectedLanguage: String {
         didSet { SharedBridge.saveLanguage(selectedLanguage) }
     }
     @Published var isLoadingModel: Bool = false
+    @Published var loadingModelId: String? = nil
+    @Published var downloadProgress: Double? = nil
     @Published var isTranscribing: Bool = false
     @Published var isModelLoaded: Bool = false
     @Published var loadedModelName: String? = nil
-    @Published var statusMessage: String = "Tap to load local Whisper model"
+    @Published var statusMessage: String = "Loading local Whisper model…"
     @Published var errorMessage: String? = nil
     @Published var history: [SavedTranscript] = SharedBridge.loadHistory()
     @Published var lastTranscript: SavedTranscript? = SharedBridge.loadHistory().first
 
     private var pipe: WhisperKit?
+    private var loadTask: Task<Void, Never>?
+    private var activeLoadToken: UUID?
+
+    private static let loadingGuardKey = "whisper.engine.loadingGuardModel"
 
     init() {
-        self.selectedModel = SharedBridge.loadModel()
+        var initialModel = SharedBridge.loadModel()
+
+        // Auto-migrate legacy unquantized turbo ID that could OOM on iPhone
+        if initialModel == "openai_whisper-large-v3_turbo" {
+            initialModel = "openai_whisper-base"
+            SharedBridge.saveModel(initialModel)
+        }
+
+        // Crash-loop guard: if the previous launch was killed (e.g. OOM) while loading a large model,
+        // fall back safely to Base so the app is never stuck.
+        if let stuck = UserDefaults.standard.string(forKey: Self.loadingGuardKey),
+           stuck == initialModel,
+           initialModel != "openai_whisper-base" {
+            initialModel = "openai_whisper-base"
+            SharedBridge.saveModel(initialModel)
+        }
+        UserDefaults.standard.removeObject(forKey: Self.loadingGuardKey)
+
+        self.selectedModel = initialModel
         self.selectedLanguage = SharedBridge.loadLanguage()
     }
 
@@ -74,34 +96,100 @@ final class WhisperKitEngine: ObservableObject {
             isModelLoaded = true
             return
         }
-        await loadModel(selectedModel)
+        startLoadingModel(selectedModel)
+        await loadTask?.value
     }
 
-    func loadModel(_ modelId: String) async {
+    /// Starts loading a model cleanly — cancels any in-flight download/load first so the user
+    /// is never locked out of switching back to Tiny or Base.
+    func startLoadingModel(_ modelId: String) {
+        loadTask?.cancel()
+        loadTask = nil
+
+        let token = UUID()
+        activeLoadToken = token
+        loadingModelId = modelId
         isLoadingModel = true
         isModelLoaded = false
+        downloadProgress = 0.0
         errorMessage = nil
-        statusMessage = "Downloading & warming \(displayName(for: modelId)) on Neural Engine…"
+        statusMessage = "Downloading \(displayName(for: modelId))…"
 
-        do {
-            let config = WhisperKitConfig(
-                model: modelId,
-                verbose: false,
-                prewarm: true,
-                load: true,
-                download: true
-            )
-            let instance = try await WhisperKit(config)
-            self.pipe = instance
-            self.loadedModelName = modelId
-            self.isModelLoaded = true
-            self.statusMessage = "\(displayName(for: modelId)) ready on-device"
-        } catch {
-            self.errorMessage = "Could not load Whisper model: \(error.localizedDescription)"
-            self.statusMessage = "Model load failed"
+        // Release previous model memory before loading the new one to avoid iOS OOM kills.
+        pipe = nil
+        loadedModelName = nil
+
+        UserDefaults.standard.set(modelId, forKey: Self.loadingGuardKey)
+
+        loadTask = Task { [weak self] in
+            guard let self else { return }
+            do {
+                let modelFolder = try await WhisperKit.download(
+                    variant: modelId,
+                    from: "argmaxinc/whisperkit-coreml",
+                    progressCallback: { [weak self] progress in
+                        let frac = progress.fractionCompleted
+                        Task { @MainActor [weak self] in
+                            guard let self, self.activeLoadToken == token else { return }
+                            self.downloadProgress = min(1.0, max(0.0, frac))
+                            let pct = Int((frac * 100).rounded())
+                            self.statusMessage = "Downloading \(self.displayName(for: modelId))… \(pct)%"
+                        }
+                    }
+                )
+
+                guard !Task.isCancelled, self.activeLoadToken == token else { return }
+
+                self.downloadProgress = nil
+                self.statusMessage = "Warming \(self.displayName(for: modelId)) on Neural Engine…"
+
+                let config = WhisperKitConfig(
+                    modelFolder: modelFolder.path,
+                    verbose: false,
+                    prewarm: true,
+                    load: true,
+                    download: false
+                )
+                let instance = try await WhisperKit(config)
+
+                guard !Task.isCancelled, self.activeLoadToken == token else { return }
+
+                self.pipe = instance
+                self.loadedModelName = modelId
+                self.selectedModel = modelId
+                SharedBridge.saveModel(modelId)
+                UserDefaults.standard.removeObject(forKey: Self.loadingGuardKey)
+
+                self.isModelLoaded = true
+                self.isLoadingModel = false
+                self.loadingModelId = nil
+                self.downloadProgress = nil
+                self.statusMessage = "\(self.displayName(for: modelId)) ready on-device"
+                print("[WhisperKit] Loaded \(modelId) cleanly.")
+            } catch {
+                guard !Task.isCancelled, self.activeLoadToken == token else { return }
+                UserDefaults.standard.removeObject(forKey: Self.loadingGuardKey)
+                self.isLoadingModel = false
+                self.loadingModelId = nil
+                self.downloadProgress = nil
+                self.errorMessage = "Could not load \(self.displayName(for: modelId)): \(error.localizedDescription)"
+                self.statusMessage = "Model load failed — tap another model"
+                print("[WhisperKit] Model load error for \(modelId): \(error)")
+            }
         }
+    }
 
+    func cancelModelLoad() {
+        loadTask?.cancel()
+        loadTask = nil
+        activeLoadToken = nil
+        UserDefaults.standard.removeObject(forKey: Self.loadingGuardKey)
         isLoadingModel = false
+        loadingModelId = nil
+        downloadProgress = nil
+        statusMessage = loadedModelName != nil
+            ? "\(displayName(for: loadedModelName!)) ready on-device"
+            : "Cancelled — choose a model"
     }
 
     func transcribe(audioURL: URL, duration: Double, publishToKeyboard: Bool) async -> String? {
@@ -159,7 +247,7 @@ final class WhisperKitEngine: ObservableObject {
 
     /// Fast partial decode for live streaming text into the keyboard while the user is still talking.
     func transcribePartial(audioArray: [Float]) async -> String? {
-        guard audioArray.count >= 4800, let pipe else { return nil }
+        guard audioArray.count >= 6400, let pipe else { return nil }
         do {
             let options = DecodingOptions(
                 task: .transcribe,
@@ -223,6 +311,7 @@ final class WhisperKitEngine: ObservableObject {
         let artifacts = [
             "[BLANK_AUDIO]", "[SILENCE]", "(silence)", "[Music]", "(music)",
             "[inaudible]", "(inaudible)", "[laughter]", "(laughter)", "[applause]",
+            "(speaking in foreign language)",
         ]
         var s = raw
         for token in artifacts {

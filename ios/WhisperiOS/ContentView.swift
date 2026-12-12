@@ -159,9 +159,9 @@ struct ContentView: View {
                             .foregroundStyle(palette.subtext0)
                         Spacer()
                         Picker("Pause delay", selection: $bgSession.autoStopPauseSeconds) {
-                            Text("1.0s").tag(1.0)
-                            Text("1.4s").tag(1.4)
-                            Text("2.0s").tag(2.0)
+                            Text("0.8s").tag(0.8)
+                            Text("1.2s").tag(1.2)
+                            Text("1.8s").tag(1.8)
                         }
                         .pickerStyle(.segmented)
                         .frame(width: 190)
@@ -551,7 +551,8 @@ struct ContentView: View {
                         .foregroundStyle(palette.overlay1)
 
                     ForEach(IOSWhisperModel.catalog) { model in
-                        let isSelected = engine.selectedModel == model.id
+                        let isLoaded = engine.loadedModelName == model.id
+                        let isLoadingThis = engine.loadingModelId == model.id && engine.isLoadingModel
                         VStack(alignment: .leading, spacing: 10) {
                             HStack {
                                 VStack(alignment: .leading, spacing: 2) {
@@ -563,33 +564,77 @@ struct ContentView: View {
                                         .foregroundStyle(palette.subtext0)
                                 }
                                 Spacer()
-                                if isSelected && engine.loadedModelName == model.id {
+                                if isLoaded {
                                     pill("Loaded", tint: palette.green)
+                                } else if isLoadingThis {
+                                    pill("Loading…", tint: palette.peach)
                                 }
                             }
 
-                            Button {
-                                engine.selectedModel = model.id
-                                Task { await engine.loadModel(model.id) }
-                            } label: {
-                                Text(isSelected ? "Active Model" : "Download & Use \(model.label)")
-                                    .font(.subheadline.weight(.semibold))
-                                    .foregroundStyle(isSelected ? palette.crust : palette.text)
-                                    .frame(maxWidth: .infinity)
-                                    .padding(.vertical, 9)
-                                    .background(
-                                        isSelected ? AnyShapeStyle(palette.ctaGradient) : AnyShapeStyle(palette.surface0),
-                                        in: RoundedRectangle(cornerRadius: 10, style: .continuous)
-                                    )
+                            if isLoadingThis {
+                                VStack(spacing: 8) {
+                                    if let pct = engine.downloadProgress {
+                                        ProgressView(value: pct, total: 1.0)
+                                            .tint(palette.mauve)
+                                        HStack {
+                                            Text(engine.statusMessage)
+                                                .font(.caption2)
+                                                .foregroundStyle(palette.subtext0)
+                                            Spacer()
+                                            Text("\(Int((pct * 100).rounded()))%")
+                                                .font(.caption2.monospacedDigit().weight(.semibold))
+                                                .foregroundStyle(palette.mauve)
+                                        }
+                                    } else {
+                                        HStack(spacing: 8) {
+                                            ProgressView().tint(palette.mauve)
+                                            Text(engine.statusMessage)
+                                                .font(.caption)
+                                                .foregroundStyle(palette.subtext0)
+                                            Spacer()
+                                        }
+                                    }
+
+                                    Button {
+                                        engine.cancelModelLoad()
+                                    } label: {
+                                        Text("Cancel Load")
+                                            .font(.caption.weight(.semibold))
+                                            .foregroundStyle(palette.red)
+                                            .frame(maxWidth: .infinity)
+                                            .padding(.vertical, 7)
+                                            .background(palette.red.opacity(0.14), in: RoundedRectangle(cornerRadius: 9, style: .continuous))
+                                    }
+                                }
+                            } else {
+                                Button {
+                                    engine.startLoadingModel(model.id)
+                                } label: {
+                                    Text(isLoaded ? "Active Model" : "Download & Use \(model.label)")
+                                        .font(.subheadline.weight(.semibold))
+                                        .foregroundStyle(isLoaded ? palette.crust : palette.text)
+                                        .frame(maxWidth: .infinity)
+                                        .padding(.vertical, 9)
+                                        .background(
+                                            isLoaded ? AnyShapeStyle(palette.ctaGradient) : AnyShapeStyle(palette.surface0),
+                                            in: RoundedRectangle(cornerRadius: 10, style: .continuous)
+                                        )
+                                }
                             }
-                            .disabled(engine.isLoadingModel)
                         }
                         .padding(16)
                         .background(palette.mantle, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
                         .overlay(
                             RoundedRectangle(cornerRadius: 16, style: .continuous)
-                                .strokeBorder(isSelected ? palette.mauve : palette.surface0, lineWidth: 1.2)
+                                .strokeBorder(isLoaded ? palette.mauve : (isLoadingThis ? palette.peach : palette.surface0), lineWidth: 1.2)
                         )
+                    }
+
+                    if let err = engine.errorMessage {
+                        Text(err)
+                            .font(.caption)
+                            .foregroundStyle(palette.red)
+                            .padding(.top, 4)
                     }
 
                     VStack(alignment: .leading, spacing: 10) {
