@@ -664,10 +664,20 @@ struct ModelsDashboardView: View {
         }
     }
 
+    private struct ModelSpec {
+        let params: String
+        let memory: String
+        let relativeSpeed: String
+        let architecture: String
+        let melBins: String
+        let speed: Double
+        let accuracy: Double
+    }
+
     private func modelCard(_ model: WhisperModelInfo) -> some View {
         let isActive = fnDictation.selectedModel == model.id
         let isDownloaded = engine.downloadedModels.contains(model.id)
-        let metrics = modelMetrics(model.id)
+        let spec = modelSpec(model.id)
 
         return CtpCard(
             palette: palette,
@@ -681,9 +691,12 @@ struct ModelsDashboardView: View {
                             Text(model.label)
                                 .font(.system(size: 16, weight: .semibold))
                                 .foregroundStyle(palette.text)
-                            Text(model.size)
-                                .font(.system(size: 11.5, weight: .medium, design: .monospaced))
-                                .foregroundStyle(palette.subtext0)
+                            Text(spec.params)
+                                .font(.system(size: 11, weight: .bold, design: .monospaced))
+                                .foregroundStyle(palette.lavender)
+                                .padding(.horizontal, 7)
+                                .padding(.vertical, 2)
+                                .background(palette.lavender.opacity(0.15), in: Capsule())
                         }
                         Text(model.note)
                             .font(.system(size: 12))
@@ -699,10 +712,29 @@ struct ModelsDashboardView: View {
                     }
                 }
 
+                // Compact 4-metric spec grid (Params, Disk, RAM, Speed)
+                HStack(spacing: 6) {
+                    specTile(title: "PARAMS", value: spec.params, tint: palette.lavender)
+                    specTile(title: "DISK", value: model.size, tint: palette.sapphire)
+                    specTile(title: "RAM", value: spec.memory, tint: palette.peach)
+                    specTile(title: "SPEED", value: spec.relativeSpeed, tint: palette.teal)
+                }
+
+                // Architecture details strip
+                HStack(spacing: 6) {
+                    Image(systemName: "cpu")
+                        .font(.system(size: 10))
+                        .foregroundStyle(palette.overlay1)
+                    Text("\(spec.architecture)  ·  \(spec.melBins) Mel")
+                        .font(.system(size: 10.5, weight: .medium, design: .monospaced))
+                        .foregroundStyle(palette.subtext0)
+                        .lineLimit(1)
+                }
+
                 // Speed & Accuracy visual meters
                 VStack(spacing: 6) {
-                    metricRow(label: "Speed", value: metrics.speed, color: palette.teal)
-                    metricRow(label: "Accuracy", value: metrics.accuracy, color: palette.mauve)
+                    metricRow(label: "Speed", value: spec.speed, color: palette.teal)
+                    metricRow(label: "Accuracy", value: spec.accuracy, color: palette.mauve)
                 }
 
                 HStack(spacing: 8) {
@@ -745,6 +777,24 @@ struct ModelsDashboardView: View {
         }
     }
 
+    private func specTile(title: String, value: String, tint: Color) -> some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text(title)
+                .font(.system(size: 8.5, weight: .bold))
+                .tracking(0.6)
+                .foregroundStyle(palette.overlay0)
+            Text(value)
+                .font(.system(size: 11.5, weight: .semibold, design: .monospaced))
+                .foregroundStyle(tint)
+                .lineLimit(1)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.horizontal, 8)
+        .padding(.vertical, 6)
+        .background(palette.base.opacity(0.8), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).strokeBorder(palette.surface0, lineWidth: 0.8))
+    }
+
     private func metricRow(label: String, value: Double, color: Color) -> some View {
         HStack(spacing: 8) {
             Text(label)
@@ -764,15 +814,22 @@ struct ModelsDashboardView: View {
         }
     }
 
-    private func modelMetrics(_ id: String) -> (speed: Double, accuracy: Double) {
+    private func modelSpec(_ id: String) -> ModelSpec {
         switch id {
-        case "tiny": return (1.0, 0.45)
-        case "base": return (0.88, 0.62)
-        case "small": return (0.68, 0.78)
-        case "medium": return (0.45, 0.88)
-        case "turbo": return (0.72, 0.94)
-        case "large-v3": return (0.28, 1.0)
-        default: return (0.6, 0.7)
+        case "tiny":
+            return ModelSpec(params: "39M", memory: "~1 GB", relativeSpeed: "~10×", architecture: "4L Enc / 4L Dec · 384d · 6H", melBins: "80", speed: 1.0, accuracy: 0.45)
+        case "base":
+            return ModelSpec(params: "74M", memory: "~1 GB", relativeSpeed: "~7×", architecture: "6L Enc / 6L Dec · 512d · 8H", melBins: "80", speed: 0.88, accuracy: 0.62)
+        case "small":
+            return ModelSpec(params: "244M", memory: "~2 GB", relativeSpeed: "~4×", architecture: "12L Enc / 12L Dec · 768d · 12H", melBins: "80", speed: 0.68, accuracy: 0.78)
+        case "medium":
+            return ModelSpec(params: "769M", memory: "~5 GB", relativeSpeed: "~2×", architecture: "24L Enc / 24L Dec · 1024d · 16H", melBins: "80", speed: 0.45, accuracy: 0.88)
+        case "turbo":
+            return ModelSpec(params: "809M", memory: "~6 GB", relativeSpeed: "~8×", architecture: "32L Enc / 4L Dec · 1280d · 20H", melBins: "128", speed: 0.78, accuracy: 0.94)
+        case "large-v3":
+            return ModelSpec(params: "1.55B", memory: "~10 GB", relativeSpeed: "1×", architecture: "32L Enc / 32L Dec · 1280d · 20H", melBins: "128", speed: 0.28, accuracy: 1.0)
+        default:
+            return ModelSpec(params: "—", memory: "—", relativeSpeed: "—", architecture: "Transformer", melBins: "80", speed: 0.6, accuracy: 0.7)
         }
     }
 }

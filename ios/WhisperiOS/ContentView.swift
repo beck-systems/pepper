@@ -616,12 +616,20 @@ struct ContentView: View {
                     ForEach(IOSWhisperModel.catalog) { model in
                         let isLoaded = engine.loadedModelName == model.id
                         let isLoadingThis = engine.loadingModelId == model.id && engine.isLoadingModel
-                        VStack(alignment: .leading, spacing: 10) {
-                            HStack {
-                                VStack(alignment: .leading, spacing: 2) {
-                                    Text("\(model.label)  ·  \(model.size)")
-                                        .font(.headline)
-                                        .foregroundStyle(palette.text)
+                        VStack(alignment: .leading, spacing: 11) {
+                            HStack(alignment: .top) {
+                                VStack(alignment: .leading, spacing: 3) {
+                                    HStack(spacing: 7) {
+                                        Text(model.label)
+                                            .font(.headline)
+                                            .foregroundStyle(palette.text)
+                                        Text(model.params)
+                                            .font(.system(size: 11, weight: .bold, design: .monospaced))
+                                            .foregroundStyle(palette.lavender)
+                                            .padding(.horizontal, 7)
+                                            .padding(.vertical, 2)
+                                            .background(palette.lavender.opacity(0.16), in: Capsule())
+                                    }
                                     Text(model.note)
                                         .font(.caption)
                                         .foregroundStyle(palette.subtext0)
@@ -631,7 +639,35 @@ struct ContentView: View {
                                     pill("Loaded", tint: palette.green)
                                 } else if isLoadingThis {
                                     pill("Loading…", tint: palette.peach)
+                                } else {
+                                    pill(model.formatTag, tint: palette.overlay1)
                                 }
+                            }
+
+                            // 4-Tile Model Specs Grid
+                            HStack(spacing: 6) {
+                                iosSpecTile(title: "PARAMS", value: model.params, tint: palette.lavender)
+                                iosSpecTile(title: "SIZE", value: model.size, tint: palette.sapphire)
+                                iosSpecTile(title: "RAM", value: model.memory, tint: palette.peach)
+                                iosSpecTile(title: "SPEED", value: model.relativeSpeed, tint: palette.teal)
+                            }
+
+                            // Architecture & Mel Spec Line
+                            HStack(spacing: 5) {
+                                Image(systemName: "cpu")
+                                    .font(.system(size: 10))
+                                    .foregroundStyle(palette.overlay1)
+                                Text("\(model.architecture) · \(model.melBins) Mel")
+                                    .font(.system(size: 10.5, weight: .medium, design: .monospaced))
+                                    .foregroundStyle(palette.subtext0)
+                                    .lineLimit(1)
+                                    .minimumScaleFactor(0.85)
+                            }
+
+                            // Speed & Accuracy Bars
+                            VStack(spacing: 5) {
+                                iosMetricBar(label: "Speed", value: model.speed, color: palette.teal)
+                                iosMetricBar(label: "Accuracy", value: model.accuracy, color: palette.mauve)
                             }
 
                             if isLoadingThis {
@@ -818,6 +854,43 @@ struct ContentView: View {
             Text(text)
                 .font(.subheadline)
                 .foregroundStyle(palette.subtext1)
+        }
+    }
+
+    private func iosSpecTile(title: String, value: String, tint: Color) -> some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text(title)
+                .font(.system(size: 8.5, weight: .bold))
+                .tracking(0.5)
+                .foregroundStyle(palette.overlay0)
+            Text(value)
+                .font(.system(size: 11, weight: .semibold, design: .monospaced))
+                .foregroundStyle(tint)
+                .lineLimit(1)
+                .minimumScaleFactor(0.8)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.horizontal, 7)
+        .padding(.vertical, 6)
+        .background(palette.base, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).strokeBorder(palette.surface0, lineWidth: 0.8))
+    }
+
+    private func iosMetricBar(label: String, value: Double, color: Color) -> some View {
+        HStack(spacing: 8) {
+            Text(label)
+                .font(.system(size: 10.5, weight: .medium))
+                .foregroundStyle(palette.overlay1)
+                .frame(width: 54, alignment: .leading)
+            GeometryReader { geo in
+                ZStack(alignment: .leading) {
+                    Capsule().fill(palette.surface0)
+                    Capsule()
+                        .fill(color)
+                        .frame(width: max(8, geo.size.width * value))
+                }
+            }
+            .frame(height: 5)
         }
     }
 

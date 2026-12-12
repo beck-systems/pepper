@@ -5,7 +5,13 @@ import WhisperKit
 struct IOSWhisperModel: Identifiable, Hashable {
     let id: String
     let label: String
+    let params: String
     let size: String
+    let memory: String
+    let relativeSpeed: String
+    let architecture: String
+    let melBins: String
+    let formatTag: String
     let note: String
     let speed: Double
     let accuracy: Double
@@ -14,32 +20,56 @@ struct IOSWhisperModel: Identifiable, Hashable {
         IOSWhisperModel(
             id: "openai_whisper-tiny",
             label: "Tiny",
+            params: "39M",
             size: "~40 MB",
-            note: "Ultra-fast on Neural Engine",
+            memory: "~250 MB",
+            relativeSpeed: "~10×",
+            architecture: "4L Enc / 4L Dec · 384d · 6H",
+            melBins: "80",
+            formatTag: "Core ML ANE",
+            note: "Ultra-fast live streaming & low-latency notes",
             speed: 1.0,
             accuracy: 0.48
         ),
         IOSWhisperModel(
             id: "openai_whisper-base",
             label: "Base",
+            params: "74M",
             size: "~75 MB",
-            note: "Recommended daily keyboard speed",
+            memory: "~350 MB",
+            relativeSpeed: "~7×",
+            architecture: "6L Enc / 6L Dec · 512d · 8H",
+            melBins: "80",
+            formatTag: "Core ML ANE",
+            note: "Recommended daily keyboard speed & accuracy",
             speed: 0.90,
             accuracy: 0.68
         ),
         IOSWhisperModel(
             id: "openai_whisper-small",
             label: "Small",
+            params: "244M",
             size: "~250 MB",
-            note: "Great accuracy on iPhone 14+",
+            memory: "~700 MB",
+            relativeSpeed: "~4×",
+            architecture: "12L Enc / 12L Dec · 768d · 12H",
+            melBins: "80",
+            formatTag: "Core ML ANE",
+            note: "Strong accuracy for accents & technical terms",
             speed: 0.72,
             accuracy: 0.84
         ),
         IOSWhisperModel(
             id: "openai_whisper-large-v3-v20240930_626MB",
-            label: "Large v3 (626MB)",
+            label: "Large v3 Turbo",
+            params: "809M",
             size: "~626 MB",
-            note: "Quantized Core ML (iPhone 15 Pro / 16+)",
+            memory: "~1.5 GB",
+            relativeSpeed: "~5×",
+            architecture: "32L Enc / 4L Dec · 1280d · 20H",
+            melBins: "128",
+            formatTag: "Quantized ANE",
+            note: "Highest accuracy on iPhone 15 Pro / 16+ / 17 Pro",
             speed: 0.56,
             accuracy: 0.96
         ),
