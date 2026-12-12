@@ -42,11 +42,17 @@ Most modern dictation tools stream your microphone audio to cloud servers, charg
 - **Global `Fn` (🌐) Dictation Anywhere:** Dictate into *any* Mac app (Slack, Notes, Chrome, VS Code, Terminal, Mail) with a floating non-activating HUD pill and automatic cursor paste (with optional clipboard restore). Toggle seamlessly between:
   - **Hold `Fn`** (Push-to-Talk)
   - **Double-tap `Fn`** (Hands-free Toggle; `Esc` cancels)
-- **Catppuccin Dashboard (All 4 Flavors):** Switch live between **Mocha**, **Macchiato**, **Frappé**, and **Latte** from the navigation rail or menu bar, complete with a seamless borderless window and a Catppuccin Mocha waveform app icon.
+- **Catppuccin Dashboard (All 4 Flavors + 5 Custom Dog App Icons):** Switch live between **Mocha**, **Macchiato**, **Frappé**, and **Latte** themes and pick from **5 Catppuccin dog app icons** (**Mocha**, **Macchiato**, **Frappé**, **Latte**, and **Deep**) right from the navigation rail (synced live to your macOS Dock & iPhone Home Screen).
 - **Studio Workspace:** Side-by-side **Drag & Drop Audio/Video** (`MP3`, `WAV`, `M4A`, `MP4`, `MOV`, `FLAC`, `OGG`, `WebM`, `AAC`, `AIFF`, `MKV`) and **Live Microphone** recording with real-time waveform visualization and built-in audio preview scrubbing.
 - **Interactive Transcript Canvas:** Switch between editable **Plain Text** and searchable **Timestamps** (click any timestamp to jump audio playback to that moment). Export to **TXT**, **SRT**, **VTT**, or **JSON**.
-- **Local Model Manager:** Manage all 6 OpenAI Whisper models (`tiny`, `base`, `small`, `medium`, `turbo`, `large-v3`) with speed/accuracy indicators, live download progress, background preloading for instant dictation, and cache cleanup.
-- **100% Private & Offline:** Audio never leaves your Mac. Models are cached locally in `~/.cache/whisper`.
+- **Local Model Manager with Full Specs:** Compare and manage all 6 OpenAI Whisper models (`tiny` `39M`, `base` `74M`, `small` `244M`, `medium` `769M`, `turbo` `809M`, `large-v3` `1.55B`) with parameter counts, disk/RAM specs, encoder/decoder layer architecture, speed/accuracy meters, live download progress, and cache cleanup.
+- **100% Private & Offline:** Audio never leaves your Mac or iPhone. Models are cached locally in `~/.cache/whisper`.
+
+### 5 Catppuccin App Icons
+
+| Mocha | Macchiato | Frappé | Latte | Deep |
+| :---: | :---: | :---: | :---: | :---: |
+| <img src="assets/icons/dog-mocha.png" width="84" /> | <img src="assets/icons/dog-macchiato.png" width="84" /> | <img src="assets/icons/dog-frappe.png" width="84" /> | <img src="assets/icons/dog-latte.png" width="84" /> | <img src="assets/icons/dog-mocha-deep.png" width="84" /> |
 
 ---
 

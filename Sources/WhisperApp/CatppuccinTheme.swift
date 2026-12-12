@@ -215,6 +215,11 @@ enum AppIconVariant: String, CaseIterable, Identifiable {
         if let url = Bundle.main.url(forResource: resourceName, withExtension: "png") {
             return NSImage(contentsOf: url)
         }
+        let cwd = FileManager.default.currentDirectoryPath
+        let builtPath = "\(cwd)/build/Whisper.app/Contents/Resources/\(resourceName).png"
+        if FileManager.default.fileExists(atPath: builtPath) {
+            return NSImage(contentsOfFile: builtPath)
+        }
         return nil
     }
 }
