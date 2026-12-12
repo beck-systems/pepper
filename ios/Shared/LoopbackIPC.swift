@@ -21,7 +21,7 @@ struct LoopbackIPCResponse: Codable {
 /// Works on Free Apple IDs (same Team ID) without App Groups, never touches the network,
 /// never modifies the user's general clipboard, and never triggers the iOS "Allow Paste" banner.
 enum PrivatePasteboardIPC {
-    private static let boardName = UIPasteboard.Name("com.runyourluck.whisperios.ipc.v1")
+    private static let boardName = UIPasteboard.Name("com.runyourluck.pepper.ipc.v1")
 
     static func writeState(_ state: LoopbackIPCResponse) {
         guard let board = UIPasteboard(name: boardName, create: true),

@@ -160,7 +160,7 @@ struct FnDictationDashboardView: View {
 
                             Text(
                                 fnDictation.isEnabled
-                                    ? "Whisper stays ready in your menu bar — speak into any Mac app using the Fn key."
+                                    ? "Pepper stays ready in your menu bar — speak into any Mac app using the Fn key."
                                     : "Enable to dictate directly into Notes, Slack, Chrome, Terminal, or any text field."
                             )
                             .font(.system(size: 13))
@@ -236,8 +236,8 @@ struct FnDictationDashboardView: View {
                                         .foregroundStyle(palette.text)
                                     Text(
                                         fnDictation.accessibilityGranted
-                                            ? "Granted — Whisper can detect Fn globally and auto-paste."
-                                            : "Required so Whisper can detect the Fn key in other apps and paste text."
+                                            ? "Granted — Pepper can detect Fn globally and auto-paste."
+                                            : "Required so Pepper can detect the Fn key in other apps and paste text."
                                     )
                                     .font(.system(size: 12))
                                     .foregroundStyle(palette.subtext0)

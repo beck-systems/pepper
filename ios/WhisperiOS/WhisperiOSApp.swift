@@ -27,7 +27,7 @@ struct WhisperiOSApp: App {
             )
             .preferredColorScheme(theme.colorScheme)
             .onOpenURL { url in
-                guard url.scheme == "whisperios" else { return }
+                guard url.scheme == "pepper" || url.scheme == "whisperios" else { return }
                 if url.host == "arm" {
                     armedFromKeyboard = true
                     launchedFromKeyboard = false

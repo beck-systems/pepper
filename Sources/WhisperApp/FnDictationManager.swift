@@ -339,7 +339,7 @@ final class FnDictationManager: ObservableObject {
 
         let authStatus = AVCaptureDevice.authorizationStatus(for: .audio)
         if authStatus == .denied || authStatus == .restricted {
-            hud.show(.notice(message: "Enable Microphone access for Whisper in System Settings."), autoHideAfter: 3.0)
+            hud.show(.notice(message: "Enable Microphone access for Pepper in System Settings."), autoHideAfter: 3.0)
             return
         }
 

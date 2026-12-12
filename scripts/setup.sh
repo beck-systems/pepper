@@ -23,8 +23,8 @@ echo "==> Installing OpenAI Whisper & dependencies..."
 "$PROJECT_DIR/.venv/bin/pip" install --upgrade pip
 "$PROJECT_DIR/.venv/bin/pip" install -r "$PROJECT_DIR/requirements.txt"
 
-echo "==> Building and installing /Applications/Whisper.app..."
+echo "==> Building and installing /Applications/Pepper.app..."
 "$PROJECT_DIR/scripts/build_app.sh" --install
 
 echo ""
-echo "Done! Launch Whisper from /Applications/Whisper.app or Spotlight."
+echo "Done! Launch Pepper from /Applications/Pepper.app or Spotlight."

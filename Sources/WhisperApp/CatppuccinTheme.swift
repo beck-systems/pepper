@@ -216,7 +216,7 @@ enum AppIconVariant: String, CaseIterable, Identifiable {
             return NSImage(contentsOf: url)
         }
         let cwd = FileManager.default.currentDirectoryPath
-        let builtPath = "\(cwd)/build/Whisper.app/Contents/Resources/\(resourceName).png"
+        let builtPath = "\(cwd)/build/Pepper.app/Contents/Resources/\(resourceName).png"
         if FileManager.default.fileExists(atPath: builtPath) {
             return NSImage(contentsOfFile: builtPath)
         }

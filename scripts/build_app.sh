@@ -3,7 +3,7 @@ set -euo pipefail
 
 PROJECT_DIR="$(cd "$(dirname "$0")/.." && pwd)"
 BUILD_DIR="$PROJECT_DIR/build"
-APP_NAME="Whisper"
+APP_NAME="Pepper"
 APP_BUNDLE="$BUILD_DIR/$APP_NAME.app"
 CONTENTS_DIR="$APP_BUNDLE/Contents"
 MACOS_DIR="$CONTENTS_DIR/MacOS"
@@ -16,7 +16,7 @@ mkdir -p "$MACOS_DIR" "$RESOURCES_DIR"
 
 # 1. Generate macOS .icns bundle icon + all 5 Catppuccin dog icon variants for live Dock switching
 ICONS_SRC="$PROJECT_DIR/assets/icons"
-swift "$PROJECT_DIR/scripts/generate_icon.swift" "$ICONS_SRC/dog-mocha.png" "$RESOURCES_DIR/Whisper.icns" "$RESOURCES_DIR/icon-mocha.png"
+swift "$PROJECT_DIR/scripts/generate_icon.swift" "$ICONS_SRC/dog-mocha.png" "$RESOURCES_DIR/Pepper.icns" "$RESOURCES_DIR/icon-mocha.png"
 swift "$PROJECT_DIR/scripts/generate_icon.swift" "$ICONS_SRC/dog-macchiato.png" /dev/null "$RESOURCES_DIR/icon-macchiato.png"
 swift "$PROJECT_DIR/scripts/generate_icon.swift" "$ICONS_SRC/dog-frappe.png" /dev/null "$RESOURCES_DIR/icon-frappe.png"
 swift "$PROJECT_DIR/scripts/generate_icon.swift" "$ICONS_SRC/dog-latte.png" /dev/null "$RESOURCES_DIR/icon-latte.png"
@@ -62,17 +62,17 @@ cat > "$CONTENTS_DIR/Info.plist" <<PLIST
     <key>CFBundleDevelopmentRegion</key>
     <string>en</string>
     <key>CFBundleDisplayName</key>
-    <string>Whisper</string>
+    <string>Pepper</string>
     <key>CFBundleExecutable</key>
-    <string>Whisper</string>
+    <string>Pepper</string>
     <key>CFBundleIconFile</key>
-    <string>Whisper</string>
+    <string>Pepper</string>
     <key>CFBundleIdentifier</key>
-    <string>com.local.openai-whisper-desktop</string>
+    <string>com.local.pepper-desktop</string>
     <key>CFBundleInfoDictionaryVersion</key>
     <string>6.0</string>
     <key>CFBundleName</key>
-    <string>Whisper</string>
+    <string>Pepper</string>
     <key>CFBundlePackageType</key>
     <string>APPL</string>
     <key>CFBundleShortVersionString</key>
@@ -86,7 +86,7 @@ cat > "$CONTENTS_DIR/Info.plist" <<PLIST
     <key>NSHighResolutionCapable</key>
     <true/>
     <key>NSMicrophoneUsageDescription</key>
-    <string>Whisper needs microphone access to record live audio and transcribe it locally on your Mac.</string>
+    <string>Pepper needs microphone access to record live audio and transcribe it locally on your Mac.</string>
     <key>WhisperPythonPath</key>
     <string>$VENV_PYTHON</string>
     <key>CFBundleDocumentTypes</key>

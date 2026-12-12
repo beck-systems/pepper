@@ -143,7 +143,7 @@ struct ContentView: View {
                     Text(
                         bgSession.isArmedOrActive
                             ? "Armed! Swipe back to any app — dictate right inside the keyboard with zero app switching."
-                            : "Arm once so the Whisper keyboard records & inserts speech directly without leaving your app."
+                            : "Arm once so the Pepper keyboard records & inserts speech directly without leaving your app."
                     )
                     .font(.caption)
                     .foregroundStyle(palette.subtext0)
@@ -465,7 +465,7 @@ struct ContentView: View {
                                 RoundedRectangle(cornerRadius: 8, style: .continuous)
                                     .strokeBorder(palette.mauve.opacity(0.45), lineWidth: 1)
                             )
-                        Text("Whisper")
+                        Text("Pepper")
                             .font(.system(size: 20, weight: .bold, design: .rounded))
                             .foregroundStyle(palette.text)
                     }
@@ -497,14 +497,14 @@ struct ContentView: View {
                     inPlaceSessionCard
 
                     VStack(alignment: .leading, spacing: 12) {
-                        Label("Enable Whisper Keyboard on iPhone", systemImage: "keyboard.badge.ellipsis")
+                        Label("Enable Pepper Keyboard on iPhone", systemImage: "keyboard.badge.ellipsis")
                             .font(.headline)
                             .foregroundStyle(palette.text)
 
                         stepRow("1", "Open iPhone Settings → General → Keyboard → Keyboards", tint: palette.mauve)
-                        stepRow("2", "Tap Add New Keyboard… and select Whisper", tint: palette.sapphire)
-                        stepRow("3", "Tap Whisper → toggle Allow Full Access ON", tint: palette.teal)
-                        stepRow("4", "Turn Zero-Hop Keyboard ON above, then switch to Whisper with 🌐 in any app — speak directly in-place!", tint: palette.green)
+                        stepRow("2", "Tap Add New Keyboard… and select Pepper", tint: palette.sapphire)
+                        stepRow("3", "Tap Pepper → toggle Allow Full Access ON", tint: palette.teal)
+                        stepRow("4", "Turn Zero-Hop Keyboard ON above, then switch to Pepper with 🌐 in any app — speak directly in-place!", tint: palette.green)
 
                         Button {
                             if let url = URL(string: UIApplication.openSettingsURLString) {
@@ -528,7 +528,7 @@ struct ContentView: View {
                         Label("Test Zero-Hop Keyboard Here", systemImage: "sparkles")
                             .font(.subheadline.weight(.semibold))
                             .foregroundStyle(palette.lavender)
-                        Text("Arm Zero-Hop above, tap below, switch to Whisper with 🌐, and dictate without leaving this screen.")
+                        Text("Arm Zero-Hop above, tap below, switch to Pepper with 🌐, and dictate without leaving this screen.")
                             .font(.caption)
                             .foregroundStyle(palette.subtext0)
 

@@ -120,7 +120,7 @@ struct WhisperDesktopApp: App {
     @State private var didConfigure = false
 
     var body: some Scene {
-        Window("Whisper", id: "main") {
+        Window("Pepper", id: "main") {
             ContentView(
                 engine: appState.engine,
                 recorder: appState.recorder,

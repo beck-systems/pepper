@@ -25,12 +25,12 @@ final class IOSAudioRecorder: NSObject, ObservableObject {
                     if granted {
                         self?.beginCapture()
                     } else {
-                        self?.permissionError = "Microphone access denied. Enable it in Settings → Whisper."
+                        self?.permissionError = "Microphone access denied. Enable it in Settings → Pepper."
                     }
                 }
             }
         case .denied:
-            permissionError = "Microphone access is disabled. Enable it in Settings → Whisper."
+            permissionError = "Microphone access is disabled. Enable it in Settings → Pepper."
         @unknown default:
             permissionError = "Unable to access microphone."
         }

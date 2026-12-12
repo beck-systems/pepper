@@ -5,7 +5,7 @@
 	<key>CFBundleDevelopmentRegion</key>
 	<string>$(DEVELOPMENT_LANGUAGE)</string>
 	<key>CFBundleDisplayName</key>
-	<string>Whisper</string>
+	<string>Pepper</string>
 	<key>CFBundleExecutable</key>
 	<string>$(EXECUTABLE_NAME)</string>
 	<key>CFBundleIdentifier</key>
@@ -24,10 +24,10 @@
 			<key>CFBundleTypeRole</key>
 			<string>Editor</string>
 			<key>CFBundleURLName</key>
-			<string>com.runyourluck.whisperios</string>
+			<string>com.runyourluck.pepper</string>
 			<key>CFBundleURLSchemes</key>
 			<array>
-				<string>whisperios</string>
+				<string>pepper</string>
 			</array>
 		</dict>
 	</array>
@@ -36,9 +36,9 @@
 	<key>LSRequiresIPhoneOS</key>
 	<true/>
 	<key>NSMicrophoneUsageDescription</key>
-	<string>Whisper records your voice to transcribe speech 100% locally on your iPhone using OpenAI Whisper.</string>
+	<string>Pepper records your voice to transcribe speech 100% locally on your iPhone using OpenAI Whisper.</string>
 	<key>NSLocalNetworkUsageDescription</key>
-	<string>Whisper uses strictly on-device loopback communication between the Whisper app and the Whisper keyboard.</string>
+	<string>Pepper uses strictly on-device loopback communication between the Pepper app and the Pepper keyboard.</string>
 	<key>UIApplicationSceneManifest</key>
 	<dict>
 		<key>UIApplicationSupportsMultipleScenes</key>

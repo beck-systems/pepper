@@ -92,7 +92,7 @@ final class BackgroundDictationSession: ObservableObject {
                 }
             }
         case .denied:
-            errorMessage = "Enable Microphone access in Settings → Whisper."
+            errorMessage = "Enable Microphone access in Settings → Pepper."
         @unknown default:
             errorMessage = "Unable to access microphone."
         }

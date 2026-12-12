@@ -26,8 +26,8 @@ struct SavedTranscript: Identifiable, Codable, Hashable {
 /// Live zero-hop IPC uses strictly local 127.0.0.1 loopback (LoopbackIPC.swift) so it works
 /// on both Free Apple IDs and Paid Apple Developer accounts without requiring App Groups.
 enum SharedBridge {
-    static let dictateDeepLink = URL(string: "whisperios://dictate")!
-    static let armDeepLink = URL(string: "whisperios://arm")!
+    static let dictateDeepLink = URL(string: "pepper://dictate")!
+    static let armDeepLink = URL(string: "pepper://arm")!
 
     private enum Keys {
         static let lastText = "whisper.lastTranscriptText"

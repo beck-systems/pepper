@@ -4,11 +4,11 @@ import Foundation
 /// Lightweight cross-process Darwin notification helper for sub-millisecond signaling
 /// between WhisperKeyboard (extension) and backgrounded WhisperiOS (host app).
 enum DarwinNotify {
-    static let cmdStartRecording = "com.runyourluck.whisperios.cmd.startRecording"
-    static let cmdStopRecording = "com.runyourluck.whisperios.cmd.stopRecording"
-    static let cmdCancelRecording = "com.runyourluck.whisperios.cmd.cancelRecording"
-    static let cmdConsumePending = "com.runyourluck.whisperios.cmd.consumePending"
-    static let evtStateChanged = "com.runyourluck.whisperios.evt.stateChanged"
+    static let cmdStartRecording = "com.runyourluck.pepper.cmd.startRecording"
+    static let cmdStopRecording = "com.runyourluck.pepper.cmd.stopRecording"
+    static let cmdCancelRecording = "com.runyourluck.pepper.cmd.cancelRecording"
+    static let cmdConsumePending = "com.runyourluck.pepper.cmd.consumePending"
+    static let evtStateChanged = "com.runyourluck.pepper.evt.stateChanged"
 
     static func post(_ name: String) {
         let center = CFNotificationCenterGetDarwinNotifyCenter()

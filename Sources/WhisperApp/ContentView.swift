@@ -113,7 +113,7 @@ struct ContentView: View {
                 }
 
                 VStack(alignment: .leading, spacing: 1) {
-                    Text("Whisper")
+                    Text("Pepper")
                         .font(.system(size: 16, weight: .bold, design: .rounded))
                         .foregroundStyle(palette.text)
                     HStack(spacing: 5) {

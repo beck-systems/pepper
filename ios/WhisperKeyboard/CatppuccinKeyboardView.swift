@@ -188,7 +188,7 @@ struct CatppuccinKeyboardView: View {
                             model.statusBanner
                                 ?? (!model.hasFullAccess
                                     ? "Enable Allow Full Access in Settings"
-                                    : (model.bgAlive ? "Swipe or tap · Zero-Hop Ready" : "Tap Arm in Whisper for Zero-Hop"))
+                                    : (model.bgAlive ? "Swipe or tap · Zero-Hop Ready" : "Tap Arm in Pepper for Zero-Hop"))
                         )
                         .font(.system(size: 12, weight: .medium))
                         .foregroundStyle(

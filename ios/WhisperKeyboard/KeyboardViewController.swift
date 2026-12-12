@@ -576,7 +576,7 @@ final class KeyboardViewController: UIInputViewController {
 
     private func openHostURL(_ url: URL) {
         guard hasFullAccess else {
-            bridgeModel.statusBanner = "Turn on Allow Full Access in Settings → Keyboards → Whisper"
+            bridgeModel.statusBanner = "Turn on Allow Full Access in Settings → Keyboards → Pepper"
             return
         }
         var responder: UIResponder? = self

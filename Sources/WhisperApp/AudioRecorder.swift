@@ -36,12 +36,12 @@ final class AudioRecorder: NSObject, ObservableObject {
                     if granted {
                         self?.beginCapture()
                     } else {
-                        self?.permissionError = "Microphone access was denied. Enable Whisper in System Settings → Privacy & Security → Microphone."
+                        self?.permissionError = "Microphone access was denied. Enable Pepper in System Settings → Privacy & Security → Microphone."
                     }
                 }
             }
         case .denied, .restricted:
-            permissionError = "Microphone access is blocked. Enable Whisper in System Settings → Privacy & Security → Microphone."
+            permissionError = "Microphone access is blocked. Enable Pepper in System Settings → Privacy & Security → Microphone."
         @unknown default:
             permissionError = "Unable to check microphone permission."
         }

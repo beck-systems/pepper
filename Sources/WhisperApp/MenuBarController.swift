@@ -29,13 +29,13 @@ final class MenuBarController: NSObject {
             case .idle:
                 symbolName = fn.isEnabled ? "waveform" : "waveform.slash"
             }
-            let image = NSImage(systemSymbolName: symbolName, accessibilityDescription: "Whisper")
+            let image = NSImage(systemSymbolName: symbolName, accessibilityDescription: "Pepper")
             image?.isTemplate = (fn.phase != .listening)
             button.image = image
             button.contentTintColor = (fn.phase == .listening) ? .systemRed : nil
             button.toolTip = fn.isEnabled
-                ? "Whisper · \(fn.triggerMode.displayName) to dictate"
-                : "Whisper · Fn Dictation off"
+                ? "Pepper · \(fn.triggerMode.displayName) to dictate"
+                : "Pepper · Fn Dictation off"
         }
 
         let menu = NSMenu()
@@ -115,7 +115,7 @@ final class MenuBarController: NSObject {
         menu.addItem(.separator())
 
         let openItem = NSMenuItem(
-            title: "Show Whisper Window",
+            title: "Show Pepper Window",
             action: #selector(showMainWindow),
             keyEquivalent: ""
         )
@@ -123,7 +123,7 @@ final class MenuBarController: NSObject {
         menu.addItem(openItem)
 
         let quitItem = NSMenuItem(
-            title: "Quit Whisper",
+            title: "Quit Pepper",
             action: #selector(quitApp),
             keyEquivalent: "q"
         )
