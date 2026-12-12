@@ -1,3 +1,4 @@
+import CoreML
 import Foundation
 import WhisperKit
 
@@ -96,6 +97,11 @@ final class WhisperKitEngine: ObservableObject {
             isModelLoaded = true
             return
         }
+        // If we are already loading this exact model, await it instead of cancelling & restarting!
+        if isLoadingModel, loadingModelId == selectedModel, let existingTask = loadTask {
+            await existingTask.value
+            return
+        }
         startLoadingModel(selectedModel)
         await loadTask?.value
     }
@@ -143,12 +149,21 @@ final class WhisperKitEngine: ObservableObject {
                 self.downloadProgress = nil
                 self.statusMessage = "Warming \(self.displayName(for: modelId)) on Neural Engine…"
 
+                // Background-safe compute options: avoid Metal GPU (.cpuAndGPU) which iOS blocks
+                // while an app is backgrounded; run Mel & Prefill on CPU and Encoder/Decoder on Neural Engine!
+                let bgSafeCompute = ModelComputeOptions(
+                    melCompute: .cpuOnly,
+                    audioEncoderCompute: .cpuAndNeuralEngine,
+                    textDecoderCompute: .cpuAndNeuralEngine,
+                    prefillCompute: .cpuOnly
+                )
                 let config = WhisperKitConfig(
                     modelFolder: modelFolder.path,
+                    computeOptions: bgSafeCompute,
                     verbose: false,
                     prewarm: true,
                     load: true,
-                    download: false
+                    download: true
                 )
                 let instance = try await WhisperKit(config)
 
@@ -253,9 +268,7 @@ final class WhisperKitEngine: ObservableObject {
                 task: .transcribe,
                 language: selectedLanguage == "auto" ? nil : selectedLanguage,
                 temperature: 0.0,
-                temperatureFallbackCount: 0,
-                usePrefillPrompt: true,
-                detectLanguage: selectedLanguage == "auto"
+                temperatureFallbackCount: 0
             )
             let results = try await pipe.transcribe(audioArray: audioArray, decodeOptions: options)
             let raw = results
@@ -265,6 +278,7 @@ final class WhisperKitEngine: ObservableObject {
             let cleaned = Self.cleanWhisperArtifacts(raw, stripTrailingEllipsis: true)
             return cleaned.isEmpty ? nil : cleaned
         } catch {
+            print("[WhisperKit] partial decode error: \(error)")
             return nil
         }
     }

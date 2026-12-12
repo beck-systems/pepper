@@ -36,6 +36,7 @@ final class BackgroundDictationSession: ObservableObject {
     private var currentSessionId: String?
     private var livePartialText: String?
     private var lastPartialSampleCount: Int = 0
+    private var lastPartialTriggerAt: TimeInterval = 0
     private var partialTask: Task<Void, Never>?
 
     private var pendingId: String?
@@ -50,6 +51,7 @@ final class BackgroundDictationSession: ObservableObject {
     private var lastSpeechAt: Date?
     private var noiseFloorDb: Double = -50.0
     private var peakSpeechDb: Double = -50.0
+    private var tapIgnoreChunks = 0
     private var calibrationSamples = 0
 
     init(whisperEngine: WhisperKitEngine) {
@@ -160,6 +162,12 @@ final class BackgroundDictationSession: ObservableObject {
                 self.liveLevel = CGFloat(normalizedLevel)
                 self.processVAD(db: db)
 
+                // Drive live streaming directly from the active audio tap (more reliable than RunLoop Timers in background)
+                if now - self.lastPartialTriggerAt >= 0.85 {
+                    self.lastPartialTriggerAt = now
+                    self.triggerLivePartialDecodeIfNeeded()
+                }
+
                 if now - self.lastLevelPublishTime >= 0.12 {
                     self.lastLevelPublishTime = now
                     PrivatePasteboardIPC.writeState(self.makeIPCResponse())
@@ -246,7 +254,9 @@ final class BackgroundDictationSession: ObservableObject {
         lastSpeechAt = nil
         noiseFloorDb = -50.0
         peakSpeechDb = -50.0
+        tapIgnoreChunks = 0
         calibrationSamples = 0
+        lastPartialTriggerAt = CACurrentMediaTime()
     }
 
     private func processVAD(db: Double) {
@@ -256,23 +266,30 @@ final class BackgroundDictationSession: ObservableObject {
         let now = Date()
         let elapsed = now.timeIntervalSince(startedAt)
 
-        // Calibrate true ambient room noise over the first 4 chunks (~0.17s) without clamping
+        // Ignore initial ~0.20s (5 chunks) right after tapping "Speak" so finger-tap glass thump never poisons noise floor
+        if tapIgnoreChunks < 5 {
+            tapIgnoreChunks += 1
+            return
+        }
+
+        // Calibrate room noise floor over next 4 chunks, capped at -40 dB so noisy tap/breath can't block onset
         if calibrationSamples < 4 && !speechDetected {
+            let safeSample = min(-40.0, db)
             if calibrationSamples == 0 {
-                noiseFloorDb = db
+                noiseFloorDb = safeSample
             } else {
-                noiseFloorDb = noiseFloorDb * 0.6 + db * 0.4
+                noiseFloorDb = noiseFloorDb * 0.6 + safeSample * 0.4
             }
             calibrationSamples += 1
             return
         }
 
-        // Dynamic onset & silence thresholds relative to actual room noise and peak voice level:
-        // - Onset: just +6 dB above room ambient (catches normal & soft voices at arm's length)
-        // - Ongoing voice vs silence: max(floor + 5 dB, peakVoice - 14 dB) so pausing ALWAYS drops below threshold!
-        let onsetThreshold = noiseFloorDb + 6.0
+        // Clean, bounded onset & silence thresholds:
+        // - Onset: 6 dB above room floor (clamped between -42 dB and -32 dB) — reliably catches normal & soft speech
+        // - Silence once speaking: bounded at most -28 dB so pausing ALWAYS drops into silence!
+        let onsetThreshold = max(-42.0, min(-32.0, noiseFloorDb + 6.0))
         let activeThreshold = speechDetected
-            ? max(noiseFloorDb + 5.0, peakSpeechDb - 14.0)
+            ? max(-44.0, min(-28.0, max(noiseFloorDb + 4.5, peakSpeechDb - 12.0)))
             : onsetThreshold
 
         if db >= activeThreshold {
@@ -290,7 +307,6 @@ final class BackgroundDictationSession: ObservableObject {
             }
         } else {
             consecutiveSpeechChunks = 0
-            // Gently track ambient floor downward while quiet
             if db < noiseFloorDb {
                 noiseFloorDb = noiseFloorDb * 0.90 + db * 0.10
             }
