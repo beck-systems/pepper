@@ -11,6 +11,16 @@ build/
 *.iconset/
 *.icns
 
+# Android
+android/.gradle/
+android/local.properties
+android/**/build/
+android/.cxx/
+android/app/.cxx/
+android/captures/
+*.apk
+*.aab
+
 # macOS & IDE
 .DS_Store
 .AppleDouble

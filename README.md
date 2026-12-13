@@ -100,6 +100,16 @@ This repository also includes a native **iOS 17+ SwiftUI app + Custom Keyboard E
 
 ---
 
+## Pepper for Android (`android/`)
+
+An older Android phone can run the same idea: on-device Whisper dictation and a Catppuccin keyboard, without a cloud speech API.
+
+- **App:** Record, transcribe with quantized `whisper.cpp` models (`Tiny`, `Base`, `Small`), keep a short history, and switch Mocha / Macchiato / Frappé / Latte.
+- **Keyboard:** QWERTY, numbers, symbols, swipe-to-type, prefix suggestions, and a **Speak** key that types the transcript into the focused field. Pause to finish when auto-stop is on.
+- **Old phones:** The default model is Tiny (`ggml-tiny-q5_1`, about 31 MB). Use Base if the phone has 3 GB of RAM or more. Android 8.0 (API 26) or newer, 32-bit or 64-bit ARM.
+
+Build and install steps are in [`android/README.md`](android/README.md). The first model download needs Wi‑Fi. After that, dictation works offline.
+
 ## Architecture
 
 ```text
@@ -118,6 +128,7 @@ pepper/
 │   ├── AudioPlayer.swift        # AVAudioPlayer for segment timestamp playback
 │   └── TranscriptExporter.swift # TXT, SRT, VTT, and JSON formatting & NSSavePanel
 ├── ios/                         # Native iOS 17+ WhisperKit app + Swipe Keyboard Extension
+├── android/                     # Android 8+ app + Catppuccin keyboard, whisper.cpp on the CPU
 ├── assets/icons/                # 5 Catppuccin dog icons (Mocha, Macchiato, Frappé, Latte, Deep)
 ├── backend/
 │   └── whisper_worker.py        # Persistent OpenAI Whisper NDJSON worker + progress hooks
